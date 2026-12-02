@@ -203,6 +203,37 @@ paths:
       responses:
         '200':
           description: Keputusan adjudikasi berhasil disimpan dan diteruskan ke RS via callback
+        '502':
+          description: Keputusan tersimpan di insurer, tetapi callback ke Hospital gagal
+  /api/claims/{subclaimCode}/status:
+    patch:
+      summary: Perbarui Status Pemeriksaan dan Sinkronkan ke Hospital
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: subclaimCode
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [SUBMITTED, IN_REVIEW, REVISION_REQUIRED]
+                notes:
+                  type: string
+      responses:
+        '200':
+          description: Status berhasil disimpan dan disinkronkan ke Hospital
+        '502':
+          description: Status tersimpan di insurer, tetapi sinkronisasi ke Hospital gagal
   /api/webhooks/claims:
     post:
       summary: Webhook Receiver Penerimaan Paket Klaim dari RS

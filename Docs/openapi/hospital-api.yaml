@@ -577,6 +577,16 @@ paths:
       responses:
         '200':
           description: Keputusan berhasil direkonsiliasi
+  /api/webhooks/claim-status:
+    post:
+      summary: Webhook Receiver Status Klaim dari Asuransi Swasta
+      description: Menerima transisi status klaim non-final agar status Hospital tetap sinkron dengan insurer.
+      security:
+        - ServiceKeyAuth: []
+        - SourceNode: []
+      responses:
+        '200':
+          description: Status subklaim berhasil disinkronkan atau status lebih baru telah tercatat
   /api/webhooks/insurer-message:
     post:
       summary: Webhook Receiver Pesan Komunikasi dari Penjamin

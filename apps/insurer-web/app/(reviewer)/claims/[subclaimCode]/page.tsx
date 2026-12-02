@@ -51,13 +51,17 @@ export default function ClaimDetailPage() {
   const cost = claim?.cost_breakdown ?? {};
   const billItems = asRecords(cost.bill_items);
   const docs = asRecords(claim?.documents);
+  const canSyncReviewStatus =
+    claim?.status === "SUBMITTED" || claim?.status === "IN_REVIEW";
+  const reviewStatusButtonLabel =
+    claim?.status === "SUBMITTED" ? "Mulai Review" : "Sinkronkan status ke Hospital";
 
   async function markInReview() {
     setNotice("");
     setNoticeError("");
     try {
       await api.patch(`/api/claims/${encodeURIComponent(code)}/status`, { status: "IN_REVIEW", notes: "Klaim sekunder mulai ditinjau adjudikator." });
-      setNotice("Status klaim diperbarui menjadi Dalam Review.");
+      setNotice("Status klaim telah disinkronkan dengan Hospital.");
       load();
     } catch (cause) {
       setNoticeError(cause instanceof Error ? cause.message : "Status klaim gagal diperbarui.");
@@ -144,7 +148,7 @@ export default function ClaimDetailPage() {
           <HeaderDatum icon={Hospital} label="Fasilitas kesehatan" value={claim.hospital_name} />
           <HeaderDatum icon={Banknote} label="Pengajuan swasta" value={rupiah(claim.requested_amount)} />
           <HeaderDatum icon={BadgeCheck} label="Rekomendasi manfaat" value={previewIsCurrent && preview ? rupiah(preview.recommended_approved_amount) : claim.status === "APPROVED" ? rupiah(claim.approved_amount) : "Belum dihitung"} />
-          {claim.status === "SUBMITTED" && <button onClick={markInReview} className="inline-flex h-9 items-center gap-1.5 self-center rounded-md border border-[#cbddea] bg-[#f2f7fc] px-2.5 text-[9px] font-bold text-[#245a78] hover:bg-[#e8f1fa]"><FileText size={12} /> Mulai review</button>}
+          {canSyncReviewStatus && <button onClick={markInReview} className="inline-flex h-9 items-center gap-1.5 self-center rounded-md border border-[#cbddea] bg-[#f2f7fc] px-2.5 text-[9px] font-bold text-[#245a78] hover:bg-[#e8f1fa]"><FileText size={12} /> {reviewStatusButtonLabel}</button>}
         </div>
       </div>
     </div>
@@ -190,7 +194,7 @@ export default function ClaimDetailPage() {
           <div className="p-3"><textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} maxLength={2000} placeholder="Catatan untuk rumah sakit atau dasar adjudikasi…" className="w-full resize-y rounded-md border border-[#e3e8ef] px-2.5 py-2 text-[9px] outline-none focus:border-[#3e7d9c]" /><div className="mt-1 text-right text-[8px] text-slate-400">{notes.length}/2000</div>{claim.reviewer_notes && <p className="mt-2 rounded-md bg-[#f5f8fc] p-2 text-[8px] leading-3.5 text-slate-500"><strong>Catatan sebelumnya:</strong> {claim.reviewer_notes}</p>}</div>
         </Panel>
         <Panel title="Kirim Keputusan" eyebrow="Adjudikasi manfaat polis" action={<ClipboardList size={12} className="text-slate-400" />}>
-          <div className="border-b border-[#edf1f6] px-3 py-2.5"><p className="text-[9px] font-bold text-slate-600">Status pemeriksaan: <StatusBadge status={claim.status} /></p><p className="mt-1 text-[8px] text-slate-400">Perbarui status klaim saat mulai atau melanjutkan pemeriksaan.</p>{claim.status === "SUBMITTED" && <button onClick={markInReview} className="mt-2 rounded-md border border-[#cbddea] bg-[#f2f7fc] px-2.5 py-1.5 text-[8px] font-bold text-[#245a78] hover:bg-[#e8f1fa]">Mulai Review</button>}</div>
+          <div className="border-b border-[#edf1f6] px-3 py-2.5"><p className="text-[9px] font-bold text-slate-600">Status pemeriksaan: <StatusBadge status={claim.status} /></p><p className="mt-1 text-[8px] text-slate-400">Perbarui status klaim saat mulai atau melanjutkan pemeriksaan.</p>{canSyncReviewStatus && <button onClick={markInReview} className="mt-2 rounded-md border border-[#cbddea] bg-[#f2f7fc] px-2.5 py-1.5 text-[8px] font-bold text-[#245a78] hover:bg-[#e8f1fa]">{reviewStatusButtonLabel}</button>}</div>
           <form onSubmit={submitDecision} className="p-3">
             <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pilih keputusan klaim"><DecisionChoice value="APPROVED" current={decision} label="Setujui Klaim" onSelect={setDecision} /><DecisionChoice value="REVISION_REQUIRED" current={decision} label="Minta Klarifikasi" onSelect={setDecision} /><DecisionChoice value="REJECTED" current={decision} label="Tolak Klaim" onSelect={setDecision} /></div>
             {decision === "APPROVED" && <div className={`mt-2 rounded-md px-2.5 py-2 text-[9px] ${previewIsCurrent ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>{previewIsCurrent && preview ? <>Nilai disetujui: <strong>{rupiah(preview.recommended_approved_amount)}</strong></> : "Hitung preview terbaru sebelum menyetujui klaim."}</div>}

@@ -60,6 +60,25 @@ func TestE2ECoBRevisionAndNonCoB(t *testing.T) {
 	bpjsCode, bpjsSubclaimID := e2eSubclaim(t, cobSubclaims, "BPJS")
 	insurerCode, insurerSubclaimID := e2eSubclaim(t, cobSubclaims, "PRIVATE_INSURANCE")
 
+	e2eRequest(t, client, http.MethodPatch, insurerURL+"/api/claims/"+insurerCode+"/status", insurerToken,
+		map[string]any{"status": "IN_REVIEW", "notes": "E2E insurer review started"}, http.StatusOK)
+	reviewingCase := e2eData(t, e2eRequest(t, client, http.MethodGet, fmt.Sprintf("%s/api/cases/%d", hospitalURL, cobCaseID), hospitalToken, nil, http.StatusOK))
+	reviewingSubclaims, ok := reviewingCase["subclaims"].([]any)
+	if !ok {
+		t.Fatalf("case %d returned subclaims in an unexpected format", cobCaseID)
+	}
+	foundReviewStatus := false
+	for _, value := range reviewingSubclaims {
+		subclaim, ok := value.(map[string]any)
+		if ok && subclaim["subclaim_code"] == insurerCode {
+			foundReviewStatus = subclaim["status"] == "IN_REVIEW" && subclaim["reviewer_notes"] == "E2E insurer review started"
+			break
+		}
+	}
+	if !foundReviewStatus {
+		t.Fatalf("hospital did not receive insurer review status for subclaim %s", insurerCode)
+	}
+
 	e2eRequest(t, client, http.MethodPost, bpjsURL+"/api/claims/"+bpjsCode+"/decide", bpjsToken,
 		map[string]any{"decision": "APPROVED", "approved_amount": 37_500_000, "reviewer_notes": "E2E approved"}, http.StatusOK)
 	e2eRequest(t, client, http.MethodPost, insurerURL+"/api/claims/"+insurerCode+"/decide", insurerToken,

@@ -198,6 +198,90 @@ func (a *App) hospitalReceiveClaimResponseWebhook(w http.ResponseWriter, r *http
 	})
 }
 
+func (a *App) hospitalReceiveClaimStatusWebhook(w http.ResponseWriter, r *http.Request) {
+	var update contracts.ClaimStatusUpdate
+	if !decodeJSON(w, r, &update) {
+		return
+	}
+
+	if update.ClaimID == "" || update.CaseNumber == "" || update.PayerType != "PRIVATE_INSURANCE" {
+		response.Fail(w, http.StatusBadRequest, "INVALID_PAYLOAD", "claimId, caseNumber, and a valid payerType are required")
+		return
+	}
+	if update.Status != "SUBMITTED" && update.Status != "IN_REVIEW" && update.Status != "REVISION_REQUIRED" {
+		response.Fail(w, http.StatusBadRequest, "INVALID_STATUS", "Status must be SUBMITTED, IN_REVIEW, or REVISION_REQUIRED")
+		return
+	}
+
+	var subclaim struct {
+		ID         int64
+		CaseID     int64
+		CaseNumber string
+	}
+	err := a.db.QueryRow(r.Context(), `
+		SELECT sc.id, sc.case_id, mc.case_number
+		FROM subclaims sc
+		JOIN medical_cases mc ON mc.id = sc.case_id
+		WHERE sc.subclaim_code = $1 AND sc.payer_type = $2`,
+		update.ClaimID, update.PayerType).
+		Scan(&subclaim.ID, &subclaim.CaseID, &subclaim.CaseNumber)
+	if err == pgx.ErrNoRows {
+		response.Fail(w, http.StatusNotFound, "SUBCLAIM_NOT_FOUND", "Referenced insurer subclaim was not found")
+		return
+	}
+	if err != nil {
+		response.Fail(w, http.StatusInternalServerError, "SUBCLAIM_QUERY_FAILED", "Could not query subclaim")
+		return
+	}
+	if update.CaseNumber != subclaim.CaseNumber {
+		response.Fail(w, http.StatusConflict, "CASE_NUMBER_MISMATCH", "Claim status update references a different case")
+		return
+	}
+
+	updatedAt := update.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
+	result, err := a.db.Exec(r.Context(), `
+		UPDATE subclaims
+		SET status = $1, reviewer_name = NULLIF($2, ''), reviewer_notes = NULLIF($3, ''), last_synced_at = $4
+		WHERE id = $5
+		  AND (
+		    ($1 = 'SUBMITTED' AND status IN ('DRAFT', 'SUBMITTED'))
+		    OR ($1 = 'IN_REVIEW' AND status IN ('DRAFT', 'SUBMITTED', 'IN_REVIEW'))
+		    OR ($1 = 'REVISION_REQUIRED' AND status IN ('DRAFT', 'SUBMITTED', 'IN_REVIEW', 'REVISION_REQUIRED'))
+		  )`,
+		update.Status, update.ReviewerName, update.Notes, updatedAt, subclaim.ID)
+	if err != nil {
+		response.Fail(w, http.StatusInternalServerError, "SUBCLAIM_UPDATE_FAILED", "Could not update subclaim status")
+		return
+	}
+	if result.RowsAffected() == 0 {
+		response.OK(w, map[string]interface{}{
+			"claim_id": update.ClaimID,
+			"status":   "UNCHANGED",
+			"message":  "A newer or final subclaim status was already recorded",
+		})
+		return
+	}
+
+	if update.Status == "REVISION_REQUIRED" {
+		if _, err = a.db.Exec(r.Context(), `
+			UPDATE medical_cases
+			SET coordination_status = 'ACTION_REQUIRED', updated_at = NOW()
+			WHERE id = $1 AND coordination_status NOT IN ('APPROVED', 'SETTLED')`,
+			subclaim.CaseID); err != nil {
+			response.Fail(w, http.StatusInternalServerError, "CASE_UPDATE_FAILED", "Subclaim status was updated but case status could not be updated")
+			return
+		}
+	}
+
+	response.OK(w, map[string]interface{}{
+		"claim_id": update.ClaimID,
+		"status":   update.Status,
+	})
+}
+
 // T-206: Receive Inbound Message from Payer (Webhook)
 func (a *App) hospitalReceiveInsurerMessageWebhook(w http.ResponseWriter, r *http.Request) {
 	var msg contracts.CommunicationMessage

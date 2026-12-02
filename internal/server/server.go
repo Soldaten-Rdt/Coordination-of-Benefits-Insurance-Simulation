@@ -112,6 +112,7 @@ func (a *App) routes() {
 
 	// Dev B - T-206: Webhooks from Payers
 	a.protectedServiceKey("POST /api/webhooks/claim-response", a.hospitalReceiveClaimResponseWebhook)
+	a.protectedServiceKey("POST /api/webhooks/claim-status", a.hospitalReceiveClaimStatusWebhook)
 	a.protectedServiceKey("POST /api/webhooks/insurer-message", a.hospitalReceiveInsurerMessageWebhook)
 
 	// Dev B - T-304: Hospital Operations Dashboard
