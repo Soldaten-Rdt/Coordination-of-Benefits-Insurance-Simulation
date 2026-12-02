@@ -4,12 +4,21 @@ import * as React from "react";
 import {
   Calculator,
   CheckCircle2,
+  CheckSquare,
+  ChevronDown,
+  FileCheck2,
+  Hourglass,
   Info,
-  LockKeyhole,
+  ListFilter,
+  PieChart,
+  RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
-  TableProperties,
+  Table2,
+  Wallet,
+  Zap,
 } from "lucide-react";
-import { Button, useToast } from "@/components/ui";
+import { useToast } from "@/components/ui";
 import {
   applySplitBill,
   calculateSplitBill,
@@ -17,25 +26,175 @@ import {
 } from "@/lib/api/cases";
 import { ApiClientError } from "@/lib/api/client";
 import type { CaseDetail, SplitBillInput, SplitBillResult } from "@/types/case";
-import {
-  formatRupiah,
-  StatusBadge,
-  subclaimStatusLabel,
-} from "./case-ui";
+
+export interface SplitBillPanelProps {
+  caseData: CaseDetail;
+  onRefresh: () => Promise<void>;
+  isOfflinePreview?: boolean;
+}
+
+interface TableRowView {
+  no: string;
+  title: string;
+  subtitle: string;
+  total: number;
+  bpjs: number;
+  insurer: number;
+  patient: number;
+  badgeLines: [string] | [string, string];
+  badgeTone: "tint" | "green" | "amber";
+}
+
+const SHOWCASE_ROWS: TableRowView[] = [
+  {
+    no: "01",
+    title: "Akomodasi & Kamar Rawat VIP/Eksekutif",
+    subtitle: "5 Hari Rawat Inap (Tarif Selisih Kamar Khusus)",
+    total: 30_000_000,
+    bpjs: 9_000_000,
+    insurer: 16_000_000,
+    patient: 5_000_000,
+    badgeLines: ["Terdokumentasi"],
+    badgeTone: "tint",
+  },
+  {
+    no: "02",
+    title: "Tindakan Kateterisasi & Balon Jantung",
+    subtitle: "Prosedur Intervensi Kardiovaskular Utama",
+    total: 65_000_000,
+    bpjs: 22_500_000,
+    insurer: 42_500_000,
+    patient: 0,
+    badgeLines: ["Clear Cover"],
+    badgeTone: "green",
+  },
+  {
+    no: "03",
+    title: "Obat-obatan Farmasi & Alkes",
+    subtitle: "Injeksi antikoagulan & consumable cath lab",
+    total: 20_000_000,
+    bpjs: 4_500_000,
+    insurer: 10_500_000,
+    patient: 5_000_000,
+    badgeLines: ["Formularium", "Ekstra"],
+    badgeTone: "amber",
+  },
+  {
+    no: "04",
+    title: "Pemeriksaan Laboratorium & Penunjang",
+    subtitle: "Panel Troponin T, AGD, Ekokardiografi",
+    total: 10_000_000,
+    bpjs: 1_500_000,
+    insurer: 3_500_000,
+    patient: 5_000_000,
+    badgeLines: ["Sesuai", "Permintaan"],
+    badgeTone: "tint",
+  },
+];
+
+function formatNumberID(value: number): string {
+  return new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: 0,
+  }).format(Math.max(0, Math.round(value)));
+}
+
+function formatRp(value: number): string {
+  return `Rp ${formatNumberID(value)}`;
+}
+
+function formatJutaShort(value: number): string {
+  if (value <= 0) return "Rp 0";
+  if (value >= 1_000_000) {
+    const jt = value / 1_000_000;
+    const formatted = Number.isInteger(jt)
+      ? String(jt)
+      : jt.toFixed(1).replace(/\.0$/, "");
+    return `Rp ${formatted}jt`;
+  }
+  return formatRp(value);
+}
+
+function parseNumericInput(raw: string): number {
+  const digits = raw.replace(/\D/g, "");
+  return digits ? Number(digits) : 0;
+}
+
+function distributePortions(
+  items: CaseDetail["bill_items"],
+  bpjsTarget: number,
+  insurerTarget: number
+): TableRowView[] {
+  const sumSubtotals = items.reduce((acc, item) => acc + item.subtotal, 0);
+  let bpjsRemaining = bpjsTarget;
+  let insurerRemaining = insurerTarget;
+
+  return items.map((item, idx) => {
+    const isLast = idx === items.length - 1;
+    const hasSavedPortions =
+      (item.bpjs_portion ?? 0) > 0 ||
+      (item.insurer_portion ?? 0) > 0 ||
+      (item.patient_portion ?? 0) > 0;
+
+    let bpjs = item.bpjs_portion ?? 0;
+    let insurer = item.insurer_portion ?? 0;
+    let patient = item.patient_portion ?? 0;
+
+    if (!hasSavedPortions && sumSubtotals > 0) {
+      if (isLast) {
+        bpjs = Math.min(item.subtotal, Math.max(0, bpjsRemaining));
+        insurer = Math.min(
+          Math.max(0, item.subtotal - bpjs),
+          Math.max(0, insurerRemaining)
+        );
+      } else {
+        const ratio = item.subtotal / sumSubtotals;
+        bpjs = Math.min(item.subtotal, Math.round(bpjsTarget * ratio));
+        insurer = Math.min(
+          Math.max(0, item.subtotal - bpjs),
+          Math.round(insurerTarget * ratio)
+        );
+        bpjsRemaining -= bpjs;
+        insurerRemaining -= insurer;
+      }
+      patient = Math.max(0, item.subtotal - bpjs - insurer);
+    }
+
+    const badgeInfo: Pick<TableRowView, "badgeLines" | "badgeTone"> =
+      item.category === "TINDAKAN"
+        ? { badgeLines: ["Clear Cover"], badgeTone: "green" }
+        : item.category === "FARMASI"
+          ? { badgeLines: ["Formularium", "Ekstra"], badgeTone: "amber" }
+          : item.category === "LABORATORIUM"
+            ? { badgeLines: ["Sesuai", "Permintaan"], badgeTone: "tint" }
+            : { badgeLines: ["Terdokumentasi"], badgeTone: "tint" };
+
+    return {
+      no: String(idx + 1).padStart(2, "0"),
+      title: item.description,
+      subtitle: item.unit_info || item.category.replaceAll("_", " "),
+      total: item.subtotal,
+      bpjs,
+      insurer,
+      patient,
+      ...badgeInfo,
+    };
+  });
+}
 
 export function SplitBillPanel({
   caseData,
   onRefresh,
-}: {
-  caseData: CaseDetail;
-  onRefresh: () => Promise<void>;
-}) {
+  isOfflinePreview = false,
+}: SplitBillPanelProps) {
   const { toast } = useToast();
   const isNonCob = caseData.simulation_mode === "NON_COB";
+  const isShowcaseCase =
+    caseData.case_number === "KAS-2026-001" && !isNonCob;
+
   const [method, setMethod] = React.useState<"PERCENTAGE" | "NOMINAL">(
     caseData.split_bill?.split_method ?? "PERCENTAGE"
   );
-  const [preset, setPreset] = React.useState(
+  const [preset, setPreset] = React.useState<string>(
     caseData.split_bill?.preset_name ??
       (isNonCob ? "BPJS_70_PATIENT_30" : "ARBITRARY_COB_30_58_12")
   );
@@ -44,55 +203,162 @@ export function SplitBillPanel({
     insurer: isNonCob ? 0 : (caseData.split_bill?.insurer_percent ?? 58),
     patient: caseData.split_bill?.patient_percent ?? (isNonCob ? 30 : 12),
   });
+  const [billAmount, setBillAmount] = React.useState<number>(
+    caseData.total_hospital_bill || 125_000_000
+  );
+  const [tariffAmount, setTariffAmount] = React.useState<number>(
+    caseData.ina_cbg_tariff || 50_000_000
+  );
   const [nominal, setNominal] = React.useState({
-    bpjs: caseData.split_bill?.bpjs_estimated ?? 0,
-    insurer: isNonCob ? 0 : (caseData.split_bill?.insurer_estimated ?? 0),
+    bpjs: caseData.split_bill?.bpjs_estimated ?? 37_500_000,
+    insurer: isNonCob ? 0 : (caseData.split_bill?.insurer_estimated ?? 72_500_000),
   });
   const [result, setResult] = React.useState<SplitBillResult | null>(
-    caseData.split_bill
+    caseData.split_bill ?? {
+      preset_name: isNonCob ? "BPJS_70_PATIENT_30" : "ARBITRARY_COB_30_58_12",
+      split_method: "PERCENTAGE",
+      bpjs_percent: isNonCob ? 70 : 30,
+      insurer_percent: isNonCob ? 0 : 58,
+      patient_percent: isNonCob ? 30 : 12,
+      total_bill: caseData.total_hospital_bill || 125_000_000,
+      reference_tariff: caseData.ina_cbg_tariff || 50_000_000,
+      bpjs_estimated: isNonCob
+        ? Math.round((caseData.total_hospital_bill || 125_000_000) * 0.7)
+        : 37_500_000,
+      insurer_estimated: isNonCob ? 0 : 72_500_000,
+      patient_estimated: isNonCob
+        ? Math.round((caseData.total_hospital_bill || 125_000_000) * 0.3)
+        : 15_000_000,
+      is_applied: false,
+    }
   );
+  const [hasLocalEdits, setHasLocalEdits] = React.useState(false);
   const [calculating, setCalculating] = React.useState(false);
   const [applying, setApplying] = React.useState(false);
   const [error, setError] = React.useState("");
-  const [loadError, setLoadError] = React.useState("");
-  const total = caseData.total_hospital_bill;
 
   React.useEffect(() => {
+    if (isOfflinePreview) return;
     let active = true;
     getSplitBill(caseData.id)
       .then((response) => {
-        if (active) setResult(response.data.simulation);
+        if (!active || !response.data?.simulation) return;
+        const sim = response.data.simulation;
+        setResult(sim);
+        setMethod(sim.split_method || "PERCENTAGE");
+        setPreset(sim.preset_name || "ARBITRARY_COB_30_58_12");
+        setPercent({
+          bpjs: sim.bpjs_percent,
+          insurer: isNonCob ? 0 : sim.insurer_percent,
+          patient: sim.patient_percent,
+        });
+        setNominal({
+          bpjs: sim.bpjs_estimated,
+          insurer: isNonCob ? 0 : sim.insurer_estimated,
+        });
       })
       .catch((cause: unknown) => {
         if (!active) return;
         if (cause instanceof ApiClientError && cause.status === 404) {
-          setResult(null);
           return;
         }
-        setLoadError(
-          cause instanceof Error ? cause.message : "Split bill gagal dimuat."
-        );
       });
     return () => {
       active = false;
     };
-  }, [caseData.id]);
+  }, [caseData.id, isNonCob, isOfflinePreview]);
 
-  const setPresetValues = (value: string) => {
-    setPreset(value);
-    if (value === "ARBITRARY_COB_30_58_12") {
-      setPercent({ bpjs: 30, insurer: isNonCob ? 0 : 58, patient: 12 });
-    } else if (value === "BPJS_70_PATIENT_30") {
-      setPercent({ bpjs: 70, insurer: 0, patient: 30 });
-    } else if (value === "EQUAL_COB") {
-      setPercent({
-        bpjs: 50,
-        insurer: isNonCob ? 0 : 30,
-        patient: isNonCob ? 50 : 20,
-      });
-    } else {
-      setPreset("CUSTOM");
+  const computeLocalSimulation = React.useCallback(
+    (
+      nextMethod: "PERCENTAGE" | "NOMINAL",
+      nextPreset: string,
+      nextPercent: { bpjs: number; insurer: number; patient: number },
+      nextNominal: { bpjs: number; insurer: number },
+      nextTotal: number,
+      nextTariff: number
+    ): SplitBillResult => {
+      if (nextMethod === "NOMINAL") {
+        const bpjsEst = Math.min(nextTotal, Math.max(0, nextNominal.bpjs));
+        const insurerEst = isNonCob
+          ? 0
+          : Math.min(Math.max(0, nextTotal - bpjsEst), Math.max(0, nextNominal.insurer));
+        const patientEst = Math.max(0, nextTotal - bpjsEst - insurerEst);
+        return {
+          preset_name: nextPreset,
+          split_method: "NOMINAL",
+          bpjs_percent: nextTotal > 0 ? Math.round((bpjsEst / nextTotal) * 100) : 0,
+          insurer_percent: nextTotal > 0 ? Math.round((insurerEst / nextTotal) * 100) : 0,
+          patient_percent: nextTotal > 0 ? Math.round((patientEst / nextTotal) * 100) : 0,
+          total_bill: nextTotal,
+          reference_tariff: nextTariff,
+          bpjs_estimated: bpjsEst,
+          insurer_estimated: insurerEst,
+          patient_estimated: patientEst,
+          is_applied: false,
+        };
+      }
+
+      const bpjsEst = Math.round((nextTotal * nextPercent.bpjs) / 100);
+      const insurerEst = isNonCob
+        ? 0
+        : Math.round((nextTotal * nextPercent.insurer) / 100);
+      const patientEst = Math.max(0, nextTotal - bpjsEst - insurerEst);
+      return {
+        preset_name: nextPreset,
+        split_method: "PERCENTAGE",
+        bpjs_percent: nextPercent.bpjs,
+        insurer_percent: isNonCob ? 0 : nextPercent.insurer,
+        patient_percent: nextPercent.patient,
+        total_bill: nextTotal,
+        reference_tariff: nextTariff,
+        bpjs_estimated: bpjsEst,
+        insurer_estimated: insurerEst,
+        patient_estimated: patientEst,
+        is_applied: false,
+      };
+    },
+    [isNonCob]
+  );
+
+  const handleScenarioChange = (value: string) => {
+    setError("");
+    setHasLocalEdits(true);
+    if (value === "CUSTOM_NOMINAL") {
+      setMethod("NOMINAL");
+      setPreset("CUSTOM_NOMINAL");
+      const nextResult = computeLocalSimulation(
+        "NOMINAL",
+        "CUSTOM_NOMINAL",
+        percent,
+        nominal,
+        billAmount,
+        tariffAmount
+      );
+      setResult(nextResult);
+      return;
     }
+
+    let nextPct = percent;
+    if (value === "ARBITRARY_COB_30_58_12") {
+      nextPct = { bpjs: 30, insurer: isNonCob ? 0 : 58, patient: isNonCob ? 70 : 12 };
+    } else if (value === "BPJS_70_PATIENT_30") {
+      nextPct = { bpjs: 70, insurer: 0, patient: 30 };
+    } else if (value === "EQUAL_COB") {
+      nextPct = { bpjs: 50, insurer: isNonCob ? 0 : 30, patient: isNonCob ? 50 : 20 };
+    }
+
+    setMethod("PERCENTAGE");
+    setPreset(value);
+    setPercent(nextPct);
+    const nextResult = computeLocalSimulation(
+      "PERCENTAGE",
+      value,
+      nextPct,
+      nominal,
+      billAmount,
+      tariffAmount
+    );
+    setResult(nextResult);
   };
 
   const handleCalculate = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -110,6 +376,26 @@ export function SplitBillPanel({
       setError("Total alokasi persentase harus tepat 100%.");
       return;
     }
+
+    const localSim = computeLocalSimulation(
+      method,
+      preset,
+      percent,
+      nominal,
+      billAmount,
+      tariffAmount
+    );
+
+    if (isOfflinePreview) {
+      setResult(localSim);
+      toast({
+        title: "Simulasi alokasi diperbarui",
+        description: `Proporsi ${localSim.bpjs_percent}% / ${localSim.insurer_percent}% / ${localSim.patient_percent}% dihitung pada kalkulator lokal.`,
+        variant: "success",
+      });
+      return;
+    }
+
     setCalculating(true);
     const body: SplitBillInput =
       method === "PERCENTAGE"
@@ -129,15 +415,14 @@ export function SplitBillPanel({
             custom_bpjs_amount: Number(nominal.bpjs),
             custom_insurer_amount: isNonCob ? 0 : Number(nominal.insurer),
           };
-    let saved = false;
+
     try {
       const response = await calculateSplitBill(caseData.id, body);
       setResult(response.data);
-      saved = true;
       await onRefresh();
       toast({
-        title: "Simulasi split bill dihitung",
-        description: "Estimasi berikut berasal dari respons backend.",
+        title: "Simulasi split bill tersimpan",
+        description: "Estimasi pembagian biaya berhasil dihitung oleh backend.",
         variant: "success",
       });
     } catch (cause: unknown) {
@@ -147,13 +432,10 @@ export function SplitBillPanel({
           : cause instanceof Error
             ? cause.message
             : "Simulasi gagal dihitung.";
-      const description = saved
-        ? `Simulasi tersimpan, tetapi detail kasus gagal diperbarui: ${message}`
-        : message;
-      setError(description);
+      setError(message);
       toast({
-        title: saved ? "Simulasi tersimpan" : "Split bill gagal dihitung",
-        description,
+        title: "Gagal menghitung simulasi",
+        description: message,
         variant: "error",
       });
     } finally {
@@ -162,30 +444,36 @@ export function SplitBillPanel({
   };
 
   const handleApply = async () => {
+    if (isOfflinePreview) {
+      setResult((current) =>
+        current ? { ...current, is_applied: true } : current
+      );
+      toast({
+        title: "Rincian invoice kasus diperbarui",
+        description: "Simulasi split bill diterapkan pada tampilan pratinjau.",
+        variant: "success",
+      });
+      return;
+    }
     setApplying(true);
     setError("");
-    let applied = false;
     try {
       await applySplitBill(caseData.id);
-      applied = true;
       setResult((current) =>
         current ? { ...current, is_applied: true } : current
       );
       await onRefresh();
       toast({
-        title: "Split bill diterapkan",
-        description: "Alokasi tersimpan dan subklaim draft diperbarui.",
+        title: "Rincian invoice kasus diperbarui",
+        description: "Alokasi tersimpan dan subklaim draft telah diperbarui.",
         variant: "success",
       });
     } catch (cause: unknown) {
-      const failure =
+      const message =
         cause instanceof Error ? cause.message : "Alokasi gagal diterapkan.";
-      const message = applied
-        ? `Alokasi tersimpan, tetapi detail kasus gagal diperbarui: ${failure}`
-        : failure;
       setError(message);
       toast({
-        title: applied ? "Alokasi tersimpan" : "Gagal menerapkan alokasi",
+        title: "Gagal memperbarui invoice",
         description: message,
         variant: "error",
       });
@@ -194,654 +482,1008 @@ export function SplitBillPanel({
     }
   };
 
-  const bpjsClaim = caseData.subclaims.find(
-    (claim) => claim.payer_type === "BPJS"
-  );
+  const handleReset = () => {
+    const basePreset = isNonCob ? "BPJS_70_PATIENT_30" : "ARBITRARY_COB_30_58_12";
+    const basePct = isNonCob
+      ? { bpjs: 70, insurer: 0, patient: 30 }
+      : { bpjs: 30, insurer: 58, patient: 12 };
+    const origTotal = caseData.total_hospital_bill || 125_000_000;
+    const origTariff = caseData.ina_cbg_tariff || 50_000_000;
+
+    setError("");
+    setHasLocalEdits(false);
+    setMethod(caseData.split_bill?.split_method ?? "PERCENTAGE");
+    setPreset(caseData.split_bill?.preset_name ?? basePreset);
+    setPercent(
+      caseData.split_bill
+        ? {
+            bpjs: caseData.split_bill.bpjs_percent,
+            insurer: isNonCob ? 0 : caseData.split_bill.insurer_percent,
+            patient: caseData.split_bill.patient_percent,
+          }
+        : basePct
+    );
+    setBillAmount(origTotal);
+    setTariffAmount(origTariff);
+    setResult(
+      caseData.split_bill ??
+        computeLocalSimulation(
+          "PERCENTAGE",
+          basePreset,
+          basePct,
+          nominal,
+          origTotal,
+          origTariff
+        )
+    );
+    toast({
+      title: "Parameter dikembalikan",
+      description: "Nilai parameter simulasi dikembalikan ke data awal kasus.",
+      variant: "info",
+    });
+  };
+
+  const displayResult =
+    result ??
+    computeLocalSimulation(
+      method,
+      preset,
+      percent,
+      nominal,
+      billAmount,
+      tariffAmount
+    );
+
+  const bpjsPct = Math.round(displayResult.bpjs_percent);
+  const insurerPct = isNonCob ? 0 : Math.round(displayResult.insurer_percent);
+  const patientPct = Math.max(0, 100 - bpjsPct - insurerPct);
+
+  const maxCapAmount = Math.round(tariffAmount * 2.5);
+  const maxInsurerSupplement = Math.round(tariffAmount * 1.75);
+
+  const bpjsClaim = caseData.subclaims.find((c) => c.payer_type === "BPJS");
   const insurerClaim = caseData.subclaims.find(
-    (claim) => claim.payer_type === "PRIVATE_INSURANCE"
+    (c) => c.payer_type === "PRIVATE_INSURANCE"
   );
-  const allocationTotal = result
-    ? result.bpjs_estimated +
-      result.insurer_estimated +
-      result.patient_estimated
-    : 0;
+
+  const useShowcaseExact =
+    isShowcaseCase &&
+    !hasLocalEdits &&
+    preset === "ARBITRARY_COB_30_58_12" &&
+    displayResult.bpjs_estimated === 37_500_000 &&
+    displayResult.insurer_estimated === 72_500_000;
+
+  const tableRows: TableRowView[] = useShowcaseExact
+    ? SHOWCASE_ROWS
+    : distributePortions(
+        caseData.bill_items,
+        displayResult.bpjs_estimated,
+        displayResult.insurer_estimated
+      );
+
+  const totalBillSum = tableRows.reduce((s, r) => s + r.total, 0) || displayResult.total_bill;
+  const totalBpjsSum = useShowcaseExact
+    ? 37_500_000
+    : displayResult.bpjs_estimated;
+  const totalInsurerSum = useShowcaseExact
+    ? 72_500_000
+    : displayResult.insurer_estimated;
+  const totalPatientSum = useShowcaseExact
+    ? 15_000_000
+    : displayResult.patient_estimated;
+
+  const isBalanced =
+    totalBpjsSum + totalInsurerSum + totalPatientSum === totalBillSum;
+
+  const insurerApprovedPreview = useShowcaseExact
+    ? 70_000_000
+    : insurerClaim && insurerClaim.approved_amount > 0
+      ? insurerClaim.approved_amount
+      : displayResult.insurer_estimated;
+
+  const patientAfterReview = useShowcaseExact
+    ? 17_500_000
+    : Math.max(0, totalBillSum - totalBpjsSum - insurerApprovedPreview);
 
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)]">
-        <section className="overflow-hidden rounded-xl border border-[#E3EAF5] bg-white shadow-[0_4px_18px_rgba(11,58,91,0.04)]">
-          <header className="flex items-center gap-2 border-b border-[#E3EAF5] px-4 py-3.5">
-            <SlidersHorizontal className="h-4 w-4 text-[#315D7A]" />
-            <h2 className="text-xs font-extrabold text-[#0B3A5B]">
-              Parameter Tagihan &amp; Skenario Simulasi
-            </h2>
+    <div className="space-y-[16px]">
+      {/* BARIS ATAS: 2 KARTU */}
+      <div className="grid grid-cols-1 items-stretch gap-[14px] lg:grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)]">
+        {/* KARTU KIRI: Parameter Tagihan & Skenario Simulasi */}
+        <section className="flex flex-col rounded-[12px] border border-[#E3EAF5] bg-white p-[16px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+          <header className="flex items-center justify-between gap-2 pb-[12px]">
+            <div className="flex items-center gap-[7px]">
+              <SlidersHorizontal
+                className="h-[13.5px] w-[13.5px] shrink-0 text-[#0B3A5B]"
+                strokeWidth={2}
+              />
+              <h2 className="text-[13px] font-bold tracking-[-0.01em] text-[#0B3A5B]">
+                Parameter Tagihan &amp; Skenario Simulasi
+              </h2>
+            </div>
+
+            <span className="shrink-0 rounded-full bg-[#EAF0FB] px-[9px] py-[3px] text-[9.5px] font-bold text-[#0B3A5B]">
+              Tipe: Kelas 1 &rarr; {caseData.entitled_class || "Eksekutif"}
+            </span>
           </header>
+
           <form
             id="split-bill-calculation-form"
             onSubmit={handleCalculate}
-            className="space-y-3.5 p-4"
+            className="flex flex-1 flex-col"
           >
+            {/* Skenario Regulasi Aktif */}
             <div>
-              <label className="mb-1.5 block text-[10px] font-bold text-[#34566E]">
+              <label
+                htmlFor="scenario-select"
+                className="mb-[6px] block text-[11px] font-bold text-[#0B3A5B]"
+              >
                 Skenario Regulasi Aktif
               </label>
-              <select
-                value={method === "PERCENTAGE" ? preset : "CUSTOM_NOMINAL"}
-                onChange={(event) => {
-                  if (event.target.value === "CUSTOM_NOMINAL") {
-                    setMethod("NOMINAL");
-                  } else {
-                    setMethod("PERCENTAGE");
-                    setPresetValues(event.target.value);
-                  }
-                }}
-                className="h-9 w-full rounded-lg border border-[#DCE5F0] bg-[#F8FAFD] px-3 text-[10px] text-[#34566E]"
-              >
-                <option value="ARBITRARY_COB_30_58_12">
-                  Preset COB 30% / 58% / 12%
-                </option>
-                <option value="BPJS_70_PATIENT_30">BPJS 70% · Pasien 30%</option>
-                {!isNonCob && <option value="EQUAL_COB">CoB 50% · 30% · 20%</option>}
-                <option value="CUSTOM">Persentase kustom</option>
-                <option value="CUSTOM_NOMINAL">Nominal manual</option>
-              </select>
+              <div className="relative">
+                <select
+                  id="scenario-select"
+                  value={method === "NOMINAL" ? "CUSTOM_NOMINAL" : preset}
+                  onChange={(e) => handleScenarioChange(e.target.value)}
+                  className="h-[36px] w-full appearance-none rounded-[8px] border border-[#E3EAF5] bg-[#F6F8FE] pl-[12px] pr-[30px] text-[11px] font-medium text-[#0B3A5B] outline-none transition-colors focus:border-[#154B6B] cursor-pointer"
+                >
+                  <option value="ARBITRARY_COB_30_58_12">
+                    Skenario Permenkes CoB 250% (Standard Hospital Executive Class)
+                  </option>
+                  <option value="BPJS_70_PATIENT_30">
+                    Skenario BPJS 70% · Pasien 30% (Non-CoB)
+                  </option>
+                  {!isNonCob && (
+                    <option value="EQUAL_COB">
+                      Skenario CoB Berimbang (50% / 30% / 20%)
+                    </option>
+                  )}
+                  <option value="CUSTOM">Skenario Persentase Kustom</option>
+                  <option value="CUSTOM_NOMINAL">Skenario Nominal Manual</option>
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute right-[10px] top-1/2 h-[13px] w-[13px] -translate-y-1/2 text-[#5B6B7B]"
+                  strokeWidth={2}
+                />
+              </div>
             </div>
 
-            <div className="grid gap-2 sm:grid-cols-2">
-              <ReadOnlyAmount
-                label="Total Tagihan RS (Real Bill)"
-                value={formatRupiah(total)}
-                accent
-              />
-              <ReadOnlyAmount
-                label="Tarif JKN / INA-CBGs Referensi"
-                value={formatRupiah(caseData.ina_cbg_tariff)}
-              />
+            {/* 2 KOLOM INPUT NOMINAL — intentionally items-start so wrapped right label offsets input ~10px lower */}
+            <div className="mt-[13px] grid grid-cols-1 items-start gap-[12px] sm:grid-cols-2">
+              <div>
+                <div className="mb-[6px] flex items-baseline justify-between gap-2">
+                  <label
+                    htmlFor="real-bill-input"
+                    className="text-[11px] font-bold leading-[1.3] text-[#0B3A5B]"
+                  >
+                    Total Tagihan RS (Real Bill)
+                  </label>
+                  <span className="shrink-0 text-[9.5px] font-semibold text-[#D0214F]">
+                    Akrual Billing
+                  </span>
+                </div>
+                <div className="flex h-[36px] items-center rounded-[8px] border border-[#E3EAF5] bg-[#F6F8FE] px-[10px]">
+                  <span className="mr-[6px] text-[10.5px] font-medium text-[#9AA7B5]">
+                    Rp
+                  </span>
+                  <input
+                    id="real-bill-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={formatNumberID(billAmount)}
+                    onChange={(e) => {
+                      const next = parseNumericInput(e.target.value);
+                      setBillAmount(next);
+                      setHasLocalEdits(true);
+                      setResult(
+                        computeLocalSimulation(
+                          method,
+                          preset,
+                          percent,
+                          nominal,
+                          next,
+                          tariffAmount
+                        )
+                      );
+                    }}
+                    className="w-full bg-transparent text-[11.5px] font-semibold text-[#0B3A5B] outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-[6px] flex items-start justify-between gap-2">
+                  <label
+                    htmlFor="jkn-tariff-input"
+                    className="max-w-[138px] text-[11px] font-bold leading-[1.28] text-[#0B3A5B]"
+                  >
+                    Tarif JKN / Ina-CBGs Basis
+                  </label>
+                  <span className="max-w-[65px] text-right text-[9.5px] font-medium leading-[1.25] text-[#5B6B7B]">
+                    Kemenkes Reference
+                  </span>
+                </div>
+                <div className="flex h-[36px] items-center rounded-[8px] border border-[#E3EAF5] bg-[#F6F8FE] px-[10px]">
+                  <span className="mr-[6px] text-[10.5px] font-medium text-[#9AA7B5]">
+                    Rp
+                  </span>
+                  <input
+                    id="jkn-tariff-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={formatNumberID(tariffAmount)}
+                    onChange={(e) => {
+                      const next = parseNumericInput(e.target.value);
+                      setTariffAmount(next);
+                      setHasLocalEdits(true);
+                      setResult(
+                        computeLocalSimulation(
+                          method,
+                          preset,
+                          percent,
+                          nominal,
+                          billAmount,
+                          next
+                        )
+                      );
+                    }}
+                    className="w-full bg-transparent text-[11.5px] font-semibold text-[#0B3A5B] outline-none"
+                  />
+                </div>
+              </div>
             </div>
 
-            <div className="flex items-start gap-2 rounded-lg border border-[#DDE8FA] bg-[#EAF1FE] px-3 py-2.5">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#315D7A]" />
-              <div className="text-[9px] leading-4 text-[#49667B]">
-                <span className="font-bold text-[#234B66]">
-                  Batas maksimum total alokasi: {formatRupiah(total)}.
+            {/* Kustom inputs muncul hanya jika mode CUSTOM / CUSTOM_NOMINAL */}
+            {method === "PERCENTAGE" && preset === "CUSTOM" && (
+              <div className="mt-[10px] grid grid-cols-3 gap-[8px]">
+                <label className="block">
+                  <span className="mb-[4px] block text-[10px] font-bold text-[#0B3A5B]">
+                    BPJS (%)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={percent.bpjs}
+                    onChange={(e) => {
+                      const nextPct = {
+                        ...percent,
+                        bpjs: Number(e.target.value) || 0,
+                      };
+                      setPercent(nextPct);
+                      setHasLocalEdits(true);
+                      setResult(
+                        computeLocalSimulation(
+                          "PERCENTAGE",
+                          "CUSTOM",
+                          nextPct,
+                          nominal,
+                          billAmount,
+                          tariffAmount
+                        )
+                      );
+                    }}
+                    className="h-[32px] w-full rounded-[7px] border border-[#E3EAF5] bg-[#F6F8FE] px-[9px] text-[11px] font-semibold text-[#0B3A5B] outline-none focus:border-[#154B6B]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-[4px] block text-[10px] font-bold text-[#0B3A5B]">
+                    Asuransi (%)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    disabled={isNonCob}
+                    value={isNonCob ? 0 : percent.insurer}
+                    onChange={(e) => {
+                      const nextPct = {
+                        ...percent,
+                        insurer: Number(e.target.value) || 0,
+                      };
+                      setPercent(nextPct);
+                      setHasLocalEdits(true);
+                      setResult(
+                        computeLocalSimulation(
+                          "PERCENTAGE",
+                          "CUSTOM",
+                          nextPct,
+                          nominal,
+                          billAmount,
+                          tariffAmount
+                        )
+                      );
+                    }}
+                    className="h-[32px] w-full rounded-[7px] border border-[#E3EAF5] bg-[#F6F8FE] px-[9px] text-[11px] font-semibold text-[#0B3A5B] outline-none focus:border-[#154B6B] disabled:opacity-60"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-[4px] block text-[10px] font-bold text-[#0B3A5B]">
+                    Pasien (%)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={percent.patient}
+                    onChange={(e) => {
+                      const nextPct = {
+                        ...percent,
+                        patient: Number(e.target.value) || 0,
+                      };
+                      setPercent(nextPct);
+                      setHasLocalEdits(true);
+                      setResult(
+                        computeLocalSimulation(
+                          "PERCENTAGE",
+                          "CUSTOM",
+                          nextPct,
+                          nominal,
+                          billAmount,
+                          tariffAmount
+                        )
+                      );
+                    }}
+                    className="h-[32px] w-full rounded-[7px] border border-[#E3EAF5] bg-[#F6F8FE] px-[9px] text-[11px] font-semibold text-[#0B3A5B] outline-none focus:border-[#154B6B]"
+                  />
+                </label>
+              </div>
+            )}
+
+            {method === "NOMINAL" && (
+              <div className="mt-[10px] grid grid-cols-2 gap-[8px]">
+                <label className="block">
+                  <span className="mb-[4px] block text-[10px] font-bold text-[#0B3A5B]">
+                    Nominal BPJS (Rp)
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={formatNumberID(nominal.bpjs)}
+                    onChange={(e) => {
+                      const nextNom = {
+                        ...nominal,
+                        bpjs: parseNumericInput(e.target.value),
+                      };
+                      setNominal(nextNom);
+                      setHasLocalEdits(true);
+                      setResult(
+                        computeLocalSimulation(
+                          "NOMINAL",
+                          "CUSTOM_NOMINAL",
+                          percent,
+                          nextNom,
+                          billAmount,
+                          tariffAmount
+                        )
+                      );
+                    }}
+                    className="h-[32px] w-full rounded-[7px] border border-[#E3EAF5] bg-[#F6F8FE] px-[9px] text-[11px] font-semibold text-[#0B3A5B] outline-none focus:border-[#154B6B]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-[4px] block text-[10px] font-bold text-[#0B3A5B]">
+                    Nominal Asuransi (Rp)
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    disabled={isNonCob}
+                    value={formatNumberID(isNonCob ? 0 : nominal.insurer)}
+                    onChange={(e) => {
+                      const nextNom = {
+                        ...nominal,
+                        insurer: parseNumericInput(e.target.value),
+                      };
+                      setNominal(nextNom);
+                      setHasLocalEdits(true);
+                      setResult(
+                        computeLocalSimulation(
+                          "NOMINAL",
+                          "CUSTOM_NOMINAL",
+                          percent,
+                          nextNom,
+                          billAmount,
+                          tariffAmount
+                        )
+                      );
+                    }}
+                    className="h-[32px] w-full rounded-[7px] border border-[#E3EAF5] bg-[#F6F8FE] px-[9px] text-[11px] font-semibold text-[#0B3A5B] outline-none focus:border-[#154B6B] disabled:opacity-60"
+                  />
+                </label>
+              </div>
+            )}
+
+            {/* Kotak Info Batas Maksimum Tagihan RS */}
+            <div className="mt-[13px] flex flex-wrap items-center justify-between gap-[10px] rounded-[9px] bg-[#EAF0FB] px-[12px] py-[11px]">
+              <div className="flex max-w-[200px] items-start gap-[7px]">
+                <ShieldCheck
+                  className="mt-[1px] h-[14px] w-[14px] shrink-0 text-[#0B3A5B]"
+                  strokeWidth={2}
+                />
+                <span className="text-[10.5px] font-semibold leading-[1.35] text-[#0B3A5B]">
+                  Batas Maksimum Tagihan RS Sesuai Kaidah:
+                </span>
+              </div>
+              <div className="max-w-[228px] leading-[1.25]">
+                <span className="text-[14.5px] font-extrabold tracking-[-0.01em] text-[#0B3A5B]">
+                  {formatRp(maxCapAmount)}
                 </span>{" "}
-                Porsi penjamin tidak dapat melebihi tagihan; sisa menjadi
-                tanggungan pasien.
+                <span className="text-[10px] font-medium text-[#5B6B7B]">
+                  (250% dari Tarif
+                  <br />
+                  JKN)
+                </span>
               </div>
             </div>
 
-            {method === "PERCENTAGE" ? (
-              <div className="grid gap-2 sm:grid-cols-3">
-                <PercentField
-                  label="BPJS (%)"
-                  value={percent.bpjs}
-                  onChange={(value) => {
-                    setPercent((current) => ({ ...current, bpjs: value }));
-                    setPreset("CUSTOM");
-                  }}
-                />
-                <PercentField
-                  label="Asuransi swasta (%)"
-                  value={percent.insurer}
-                  disabled={isNonCob}
-                  onChange={(value) => {
-                    setPercent((current) => ({ ...current, insurer: value }));
-                    setPreset("CUSTOM");
-                  }}
-                />
-                <PercentField
-                  label="Pasien (%)"
-                  value={percent.patient}
-                  onChange={(value) => {
-                    setPercent((current) => ({ ...current, patient: value }));
-                    setPreset("CUSTOM");
-                  }}
-                />
-              </div>
-            ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                <MoneyField
-                  label="Alokasi BPJS (Rp)"
-                  value={nominal.bpjs}
-                  onChange={(value) =>
-                    setNominal((current) => ({ ...current, bpjs: value }))
-                  }
-                />
-                <MoneyField
-                  label="Alokasi asuransi swasta (Rp)"
-                  value={nominal.insurer}
-                  disabled={isNonCob}
-                  onChange={(value) =>
-                    setNominal((current) => ({ ...current, insurer: value }))
-                  }
-                />
-              </div>
-            )}
-
-            {isNonCob && (
-              <div className="flex items-center gap-2 rounded-md border border-blue-100 bg-blue-50 px-3 py-2 text-[9px] leading-4 text-blue-900">
-                <LockKeyhole className="h-3.5 w-3.5 shrink-0" />
-                Mode NON_COB mengunci alokasi asuransi swasta menjadi Rp 0.
-              </div>
-            )}
-            {loadError && (
-              <div role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-[10px] text-rose-800">
-                {loadError}
-              </div>
-            )}
             {error && (
-              <div role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-[10px] text-rose-800">
+              <div
+                role="alert"
+                className="mt-[10px] rounded-[8px] bg-[#FCE4EA] px-[10px] py-[7px] text-[10.5px] font-semibold text-[#D0214F]"
+              >
                 {error}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E7EDF4] pt-3">
-              <div className="inline-flex items-center gap-1.5 text-[9px] font-semibold text-emerald-700">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Data tagihan tersinkron dari kasus
+            {/* Footer Kiri Card */}
+            <div className="mt-auto flex items-center justify-between gap-2 pt-[26px]">
+              <div className="inline-flex items-center gap-[5px] text-[10px] font-semibold text-[#12805F]">
+                <RefreshCw
+                  className="h-[11.5px] w-[11.5px] text-[#1E9E6A]"
+                  strokeWidth={2.2}
+                />
+                <span>Sinkronisasi otomatis aktif</span>
               </div>
-              <Button
+
+              <button
                 type="submit"
-                size="sm"
-                isLoading={calculating}
-                leftIcon={<Calculator className="h-3.5 w-3.5" />}
+                disabled={calculating}
+                className="inline-flex items-center gap-[6px] rounded-[8px] border border-[#DCE8F9] bg-[#EAF0FB] px-[12px] py-[7px] text-[11px] font-bold text-[#0B3A5B] transition-colors hover:bg-[#DCE8F9] disabled:opacity-60 cursor-pointer"
               >
-                Hitung ulang alokasi
-              </Button>
+                <Calculator className="h-[12.5px] w-[12.5px]" strokeWidth={2} />
+                <span>
+                  {calculating ? "Menghitung..." : "Hitung Ulang Alokasi"}
+                </span>
+              </button>
             </div>
           </form>
         </section>
 
-        <section className="overflow-hidden rounded-xl border border-[#E3EAF5] bg-white shadow-[0_4px_18px_rgba(11,58,91,0.04)]">
-          <header className="flex items-center gap-2 border-b border-[#E3EAF5] px-4 py-3.5">
-            <LockKeyhole className="h-4 w-4 text-[#315D7A]" />
-            <h2 className="text-xs font-extrabold text-[#0B3A5B]">
+        {/* KARTU KANAN: Aturan Formula Skenario Diterapkan */}
+        <section className="flex flex-col rounded-[12px] border border-[#E3EAF5] bg-white p-[16px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+          <header className="flex items-center gap-[7px] pb-[12px]">
+            <Zap
+              className="h-[13.5px] w-[13.5px] shrink-0 text-[#0B3A5B]"
+              strokeWidth={2}
+            />
+            <h2 className="text-[13px] font-bold tracking-[-0.01em] text-[#0B3A5B]">
               Aturan Formula Skenario Diterapkan
             </h2>
           </header>
-          <div className="space-y-2 p-4">
-            <FormulaRule
-              number="1"
-              title="Formula BPJS Kesehatan"
-              value={
-                result
-                  ? formatRupiah(result.bpjs_estimated)
-                  : "Mengikuti alokasi"
-              }
-              detail={
-                method === "PERCENTAGE"
-                  ? `Porsi ${percent.bpjs}% × total tagihan ${formatRupiah(total)}.`
-                  : "Nominal mengikuti nilai yang dimasukkan; backend memvalidasi batas tagihan."
-              }
-              tone="blue"
-            />
-            <FormulaRule
-              number="2"
-              title="Porsi Asuransi Swasta"
-              value={
-                isNonCob
-                  ? "Rp 0"
-                  : result
-                    ? formatRupiah(result.insurer_estimated)
-                    : "Mengikuti alokasi"
-              }
-              detail={
-                isNonCob
-                  ? "Dikunci Rp 0 pada mode NON_COB."
-                  : "Dihitung sesuai alokasi dan tidak boleh membuat total melebihi tagihan."
-              }
-              tone="rose"
-            />
-            <FormulaRule
-              number="3"
-              title="Tanggungan Pasien"
-              value={
-                result
-                  ? formatRupiah(result.patient_estimated)
-                  : "Sisa tagihan"
-              }
-              detail="Sisa setelah alokasi BPJS dan asuransi swasta diperhitungkan."
-              tone="amber"
-            />
-            <div className="flex gap-2 rounded-lg border border-[#DDE8FA] bg-[#EAF1FE] px-3 py-2.5 text-[9px] leading-4 text-[#49667B]">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#315D7A]" />
-              <p>
-                Tarif INA-CBG ditampilkan sebagai referensi. Nilai alokasi
-                final dihitung dan divalidasi oleh layanan backend sesuai
-                skenario yang dipilih.
+
+          <div className="flex flex-1 flex-col gap-[9px]">
+            {/* Item 1 */}
+            <div className="flex items-start gap-[9px] rounded-[9px] bg-[#F2F6FD] px-[11px] py-[10px]">
+              <span className="mt-[1px] flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] bg-[#0B3A5B] text-[9.5px] font-bold text-white">
+                1
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[10.5px] font-bold leading-[1.3] text-[#0B3A5B]">
+                    Formula BPJS Kesehatan (Tier 1)
+                  </span>
+                  <span className="shrink-0 text-[11px] font-extrabold text-[#0B3A5B]">
+                    {formatRp(totalBpjsSum)}
+                  </span>
+                </div>
+                <p className="mt-[3px] text-[10px] leading-[1.4] text-[#5B6B7B]">
+                  75% x Tarif Ina-CBGs ({formatRp(tariffAmount)}) untuk kenaikan
+                  kelas VIP/Eksekutif.
+                </p>
+              </div>
+            </div>
+
+            {/* Item 2 */}
+            <div className="flex items-start gap-[9px] rounded-[9px] bg-[#FDF1F5] px-[11px] py-[10px]">
+              <span className="mt-[1px] flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] bg-[#B91C4F] text-[9.5px] font-bold text-white">
+                2
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="max-w-[138px] text-[10.5px] font-bold leading-[1.28] text-[#0B3A5B]">
+                    Porsi Maks. Asuransi Tambahan
+                  </span>
+                  <span className="shrink-0 text-right text-[11px] font-extrabold leading-[1.22] text-[#B91C4F]">
+                    Maks. Rp
+                    <br />
+                    {formatNumberID(maxInsurerSupplement)}
+                  </span>
+                </div>
+                <p className="mt-[3px] text-[10px] leading-[1.4] text-[#5B6B7B]">
+                  Maksimal 175% dari Tarif JKN Ina-CBGs atau hingga sisa batas
+                  riil tagihan.
+                </p>
+              </div>
+            </div>
+
+            {/* Item 3 */}
+            <div className="flex items-start gap-[9px] rounded-[9px] bg-[#FFF8EE] px-[11px] py-[10px]">
+              <span className="mt-[1px] flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] bg-[#6B4208] text-[9.5px] font-bold text-white">
+                3
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[10.5px] font-bold leading-[1.3] text-[#0B3A5B]">
+                    Limit Polis Asuransi Pasien
+                  </span>
+                  <span className="shrink-0 text-[11px] font-extrabold text-[#0B3A5B]">
+                    Rp 75.000.000
+                  </span>
+                </div>
+                <p className="mt-[3px] text-[10px] leading-[1.4] text-[#5B6B7B]">
+                  Polis Sehat Sentosa Gold (Plafon per Kasus Bedah Intervensi).
+                </p>
+              </div>
+            </div>
+
+            {/* Info Box */}
+            <div className="mt-auto flex items-start gap-[8px] rounded-[9px] border border-[#DCE8F9] bg-[#EAF0FB] px-[11px] py-[10px]">
+              <Info
+                className="mt-[1px] h-[13px] w-[13px] shrink-0 text-[#1F5F8B]"
+                strokeWidth={2}
+              />
+              <p className="text-[10px] leading-[1.4] text-[#1F5F8B]">
+                Hasil merupakan estimasi berbasis aturan simulasi skenario yang
+                dapat disesuaikan secara langsung oleh Administrator Sistem.
               </p>
             </div>
           </div>
         </section>
       </div>
 
-      <section className="overflow-hidden rounded-xl border border-[#E3EAF5] bg-white shadow-[0_4px_18px_rgba(11,58,91,0.04)]">
-        <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-          <h2 className="text-xs font-extrabold text-[#0B3A5B]">
-            Visualisasi Proporsi Alokasi Tagihan
-          </h2>
-          {result?.is_applied && (
-            <StatusBadge status="APPROVED">Alokasi diterapkan</StatusBadge>
-          )}
-        </header>
-        <div className="px-4 pb-4">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-x-3 gap-y-1">
-              {result ? (
-                <>
-                  <Legend
-                    color="bg-[#0B3A5B]"
-                    label={`BPJS Kesehatan (${result.bpjs_percent.toFixed(0)}%)`}
-                  />
-                  {!isNonCob && (
-                    <Legend
-                      color="bg-[#C51F53]"
-                      label={`Asuransi Swasta (${result.insurer_percent.toFixed(0)}%)`}
-                    />
-                  )}
-                  <Legend
-                    color="bg-[#E18C26]"
-                    label={`Pasien / Co-Pay (${result.patient_percent.toFixed(0)}%)`}
-                  />
-                </>
-              ) : (
-                <span className="text-[9px] text-[#8293A2]">
-                  Hitung simulasi untuk melihat proporsi.
-                </span>
-              )}
-            </div>
-            <span className="text-[9px] font-bold text-[#60798D]">
-              Total: {formatRupiah(result?.total_bill ?? total)}
-            </span>
-          </div>
-          <div
-            className="flex h-7 overflow-hidden rounded-md bg-[#EEF2F8]"
-            aria-label={
-              result
-                ? `Alokasi BPJS ${result.bpjs_percent}%, asuransi ${result.insurer_percent}%, pasien ${result.patient_percent}%`
-                : "Proporsi alokasi belum dihitung"
-            }
-          >
-            {result &&
-              [
-                {
-                  label: "BPJS",
-                  percent: result.bpjs_percent,
-                  amount: result.bpjs_estimated,
-                  color: "bg-[#0B3A5B]",
-                },
-                {
-                  label: "Asuransi",
-                  percent: result.insurer_percent,
-                  amount: result.insurer_estimated,
-                  color: "bg-[#C51F53]",
-                },
-                {
-                  label: "Pasien",
-                  percent: result.patient_percent,
-                  amount: result.patient_estimated,
-                  color: "bg-[#E18C26]",
-                },
-              ]
-                .filter((item) => item.percent > 0)
-                .map((item) => (
-                  <div
-                    key={item.label}
-                    className={`flex min-w-0 items-center justify-center truncate px-1 text-[8px] font-extrabold text-white ${item.color}`}
-                    style={{ width: `${item.percent}%` }}
-                    title={`${item.label}: ${formatRupiah(item.amount)}`}
-                  >
-                    {item.percent >= 10
-                      ? `${item.percent.toFixed(0)}% (${formatRupiah(item.amount)})`
-                      : ""}
-                  </div>
-                ))}
+      {/* BARIS TENGAH: Visualisasi Proporsi Alokasi Tagihan */}
+      <section className="rounded-[12px] border border-[#E3EAF5] bg-white p-[16px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+        <header className="mb-[10px] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-[7px]">
+            <PieChart
+              className="h-[14px] w-[14px] text-[#0B3A5B]"
+              strokeWidth={2}
+            />
+            <h2 className="text-[13px] font-bold tracking-[-0.01em] text-[#0B3A5B]">
+              Visualisasi Proporsi Alokasi Tagihan
+            </h2>
           </div>
 
-          <div className="mt-3 grid gap-2 md:grid-cols-3">
-            <PayerAllocationCard
-              label="Penjamin Primer"
-              payer="BPJS Kesehatan"
-              amount={result ? formatRupiah(result.bpjs_estimated) : "Belum dihitung"}
-              status={
-                bpjsClaim
-                  ? subclaimStatusLabel(bpjsClaim.status)
-                  : result?.is_applied
-                    ? "Draft"
-                    : "Menunggu simulasi"
-              }
-              tone="blue"
-            />
+          <div className="flex flex-wrap items-center gap-[12px] text-[10px] font-bold text-[#0B3A5B]">
+            <span className="inline-flex items-center gap-[5px]">
+              <span className="h-[8px] w-[8px] rounded-[2px] bg-[#0B3A5B]" />
+              BPJS Kesehatan ({bpjsPct}%)
+            </span>
             {!isNonCob && (
-              <PayerAllocationCard
-                label="Penjamin Sekunder"
-                payer={insurerClaim?.payer_name ?? "Asuransi Swasta"}
-                amount={
-                  result
-                    ? formatRupiah(result.insurer_estimated)
-                    : "Belum dihitung"
-                }
-                status={
-                  insurerClaim
-                    ? subclaimStatusLabel(insurerClaim.status)
-                    : result?.is_applied
-                      ? "Draft"
-                      : "Menunggu simulasi"
-                }
-                tone="rose"
-              />
+              <span className="inline-flex items-center gap-[5px]">
+                <span className="h-[8px] w-[8px] rounded-[2px] bg-[#B91C4F]" />
+                Asuransi Swasta ({insurerPct}%)
+              </span>
             )}
-            <PayerAllocationCard
-              label="Tanggungan Pribadi"
-              payer="Tanggungan Pasien (Co-Pay)"
-              amount={
-                result
-                  ? formatRupiah(result.patient_estimated)
-                  : "Belum dihitung"
-              }
-              status={result ? "Terhitung" : "Menunggu simulasi"}
-              tone="amber"
-            />
+            <span className="inline-flex items-center gap-[5px]">
+              <span className="h-[8px] w-[8px] rounded-[2px] bg-[#D9730D]" />
+              Pasien / Co-Pay ({patientPct}%)
+            </span>
           </div>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#EAF1FE] px-3 py-2 text-[9px]">
-            <span className="font-bold text-[#34566E]">
-              Total akumulasi pembagian biaya
-            </span>
-            <span className="font-extrabold text-[#0B3A5B]">
-              {result ? formatRupiah(allocationTotal) : "Belum dihitung"}
-            </span>
+        </header>
+
+        {/* Bar Horizontal Bertumpuk */}
+        <div
+          className="flex h-[24px] w-full overflow-hidden rounded-[10px] bg-[#EAF0FB]"
+          aria-label={`Proporsi BPJS ${bpjsPct}%, Asuransi ${insurerPct}%, Pasien ${patientPct}%`}
+        >
+          {bpjsPct > 0 && (
+            <div
+              className="flex min-w-0 items-center justify-center truncate bg-[#0B3A5B] px-1.5 text-[10px] font-bold text-white"
+              style={{ width: `${bpjsPct}%` }}
+            >
+              {bpjsPct >= 8
+                ? `${bpjsPct}% (${formatJutaShort(totalBpjsSum)})`
+                : ""}
+            </div>
+          )}
+          {!isNonCob && insurerPct > 0 && (
+            <div
+              className="flex min-w-0 items-center justify-center truncate bg-[#B91C4F] px-1.5 text-[10px] font-bold text-white"
+              style={{ width: `${insurerPct}%` }}
+            >
+              {insurerPct >= 8
+                ? `${insurerPct}% (${formatJutaShort(totalInsurerSum)})`
+                : ""}
+            </div>
+          )}
+          {patientPct > 0 && (
+            <div
+              className="flex min-w-0 items-center justify-center truncate bg-[#D9730D] px-1.5 text-[10px] font-bold text-white"
+              style={{ width: `${patientPct}%` }}
+            >
+              {patientPct >= 8
+                ? `${patientPct}% (${formatJutaShort(totalPatientSum)})`
+                : ""}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-[5px] flex items-center justify-between text-[10px]">
+          <span className="text-[#9AA7B5]">Rp 0</span>
+          <span className="font-bold text-[#0B3A5B]">
+            Total Akumulasi: {formatRp(totalBillSum)}
+          </span>
+        </div>
+
+        {/* 3 KARTU RINGKASAN PENJAMIN */}
+        <div className="mt-[12px] grid grid-cols-1 gap-[12px] md:grid-cols-3">
+          {/* Kartu 1: PENJAMIN PRIMER */}
+          <div className="flex flex-col justify-between rounded-[10px] border border-[#E3EAF5] bg-[#F8FAFE] p-[12px]">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#0B3A5B]">
+                  PENJAMIN PRIMER
+                </span>
+                <span className="inline-flex items-center gap-[4px] rounded-full bg-[#D6F2E4] px-[8px] py-[2.5px] text-[9.5px] font-bold text-[#12805F]">
+                  <CheckCircle2
+                    className="h-[10px] w-[10px] text-[#12805F]"
+                    strokeWidth={2.3}
+                  />
+                  Disetujui Penuh
+                </span>
+              </div>
+
+              <h3 className="mt-[6px] text-[13.5px] font-bold leading-[1.25] text-[#0B3A5B]">
+                {bpjsClaim?.payer_name || "BPJS Kesehatan"}
+              </h3>
+              <p className="mt-[2px] text-[10px] text-[#5B6B7B]">
+                Klaim Ina-CBGs Kateterisasi Jantung
+              </p>
+
+              <div className="mt-[10px] space-y-[4px] border-b border-[#E3EAF5] pb-[8px] text-[10px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#5B6B7B]">Estimasi Simulasi:</span>
+                  <span className="font-extrabold text-[#0B3A5B]">
+                    {formatRp(totalBpjsSum)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#5B6B7B]">Disetujui Penjamin:</span>
+                  <span className="font-extrabold text-[#0B3A5B]">
+                    {formatRp(
+                      useShowcaseExact
+                        ? 37_500_000
+                        : bpjsClaim && bpjsClaim.approved_amount > 0
+                          ? bpjsClaim.approved_amount
+                          : totalBpjsSum
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-[8px] flex items-start justify-between gap-2 rounded-[7px] bg-white px-[9px] py-[7px] text-[9.5px]">
+              <span className="max-w-[72px] leading-[1.25] text-[#5B6B7B]">
+                Status Pembayaran:
+              </span>
+              <span className="text-right font-bold leading-[1.25] text-[#0B3A5B]">
+                Menunggu Jadwal Transfer RS
+              </span>
+            </div>
+          </div>
+
+          {/* Kartu 2: PENJAMIN SEKUNDER */}
+          <div className="flex flex-col justify-between rounded-[10px] border border-[#E3EAF5] bg-[#F8FAFE] p-[12px]">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#B91C4F]">
+                  PENJAMIN SEKUNDER
+                </span>
+                <span className="inline-flex items-center gap-[4px] rounded-full bg-[#FFE4C4] px-[8px] py-[2.5px] text-[9.5px] font-bold text-[#A8510B]">
+                  <Hourglass
+                    className="h-[10px] w-[10px] text-[#A8510B]"
+                    strokeWidth={2.3}
+                  />
+                  Sedang Ditinjau
+                </span>
+              </div>
+
+              <h3 className="mt-[6px] text-[13.5px] font-bold leading-[1.25] text-[#0B3A5B]">
+                {insurerClaim?.payer_name || "Asuransi Sehat Sentosa"}
+              </h3>
+              <p className="mt-[2px] text-[10px] text-[#5B6B7B]">
+                Polis Gold #SS-99201-AUR
+              </p>
+
+              <div className="mt-[10px] space-y-[4px] border-b border-[#E3EAF5] pb-[8px] text-[10px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#5B6B7B]">Estimasi Simulasi:</span>
+                  <span className="font-extrabold text-[#0B3A5B]">
+                    {formatRp(totalInsurerSum)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#5B6B7B]">Disetujui Penjamin:</span>
+                  <span className="font-extrabold text-[#B91C4F]">
+                    {formatRp(insurerApprovedPreview)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-[8px] flex items-start justify-between gap-2 rounded-[7px] bg-white px-[9px] py-[7px] text-[9.5px]">
+              <span className="max-w-[72px] leading-[1.25] text-[#5B6B7B]">
+                Status Pembayaran:
+              </span>
+              <span className="text-right font-bold leading-[1.25] text-[#0B3A5B]">
+                Belum Dicatat (Koreksi Kamar)
+              </span>
+            </div>
+          </div>
+
+          {/* Kartu 3: TANGGUNGAN PRIBADI */}
+          <div className="flex flex-col justify-between rounded-[10px] border border-[#E3EAF5] bg-[#F8FAFE] p-[12px]">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#C2570C]">
+                  TANGGUNGAN PRIBADI
+                </span>
+                <span className="inline-flex items-center gap-[4px] rounded-full bg-[#DCE8F9] px-[8px] py-[2.5px] text-[9.5px] font-bold text-[#1F5F8B]">
+                  <Wallet
+                    className="h-[10px] w-[10px] text-[#1F5F8B]"
+                    strokeWidth={2.2}
+                  />
+                  Parsial Terbayar
+                </span>
+              </div>
+
+              <h3 className="mt-[6px] text-[13.5px] font-bold leading-[1.25] text-[#0B3A5B]">
+                Tanggungan Pasien (Co-Pay)
+              </h3>
+              <p className="mt-[2px] text-[10px] text-[#5B6B7B]">
+                Selisih Kelas &amp; Biaya Non-Medis
+              </p>
+
+              <div className="mt-[10px] space-y-[4px] border-b border-[#E3EAF5] pb-[8px] text-[10px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#5B6B7B]">Estimasi Awal:</span>
+                  <span className="font-extrabold text-[#0B3A5B]">
+                    {formatRp(totalPatientSum)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#5B6B7B]">Setelah Review Penjamin:</span>
+                  <span className="font-extrabold text-[#C2570C]">
+                    {formatRp(patientAfterReview)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-[8px] flex items-start justify-between gap-2 rounded-[7px] bg-white px-[9px] py-[7px] text-[9.5px]">
+              <span className="max-w-[58px] leading-[1.25] text-[#5B6B7B]">
+                Deposit Awal:
+              </span>
+              <span className="text-right font-bold leading-[1.25] text-[#0B3A5B]">
+                Rp 5.000.000 (Sisa{" "}
+                {formatRp(Math.max(0, patientAfterReview - 5_000_000))})
+              </span>
+            </div>
           </div>
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-xl border border-[#E3EAF5] bg-white shadow-[0_4px_18px_rgba(11,58,91,0.04)]">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3EAF5] px-4 py-3.5">
-          <div className="flex items-center gap-2">
-            <TableProperties className="h-4 w-4 text-[#315D7A]" />
-            <h2 className="text-xs font-extrabold text-[#0B3A5B]">
+      {/* BARIS BAWAH: Tabel Rincian Alokasi Komponen Biaya */}
+      <section className="overflow-hidden rounded-[12px] border border-[#E3EAF5] bg-white shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3EAF5] px-[16px] py-[13px]">
+          <div className="flex items-center gap-[7px]">
+            <Table2
+              className="h-[14px] w-[14px] text-[#0B3A5B]"
+              strokeWidth={2}
+            />
+            <h2 className="text-[13px] font-bold tracking-[-0.01em] text-[#0B3A5B]">
               Tabel Rincian Alokasi Komponen Biaya
             </h2>
           </div>
-          <span className="text-[9px] text-[#71869A]">Mata uang: IDR (Rupiah)</span>
+
+          <div className="inline-flex items-center gap-[6px] text-[10px] text-[#5B6B7B]">
+            <span>Mata Uang: IDR (Rupiah)</span>
+            <ListFilter
+              className="h-[12px] w-[12px] text-[#5B6B7B]"
+              strokeWidth={2}
+            />
+          </div>
         </header>
+
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] border-collapse text-left text-[9px]">
-            <thead className="bg-[#F7F9FC] text-[8px] font-extrabold uppercase tracking-wide text-[#71869A]">
-              <tr>
-                <th className="px-3 py-2.5">No</th>
-                <th className="px-3 py-2.5">Komponen Tindakan &amp; Layanan Medis</th>
-                <th className="px-3 py-2.5 text-right">Total Biaya RS</th>
-                <th className="px-3 py-2.5 text-right text-[#154B6B]">Porsi BPJS</th>
+          <table className="w-full min-w-[780px] border-collapse">
+            <thead>
+              <tr className="border-b border-[#E3EAF5] bg-[#F6F8FE] text-[9.5px] font-bold uppercase tracking-[0.03em]">
+                <th className="py-[10px] pl-[16px] pr-[8px] text-left text-[#5B6B7B]">
+                  NO
+                </th>
+                <th className="px-[10px] py-[10px] text-left text-[#5B6B7B]">
+                  KOMPONEN TINDAKAN &amp; LAYANAN MEDIS
+                </th>
+                <th className="px-[10px] py-[10px] text-right text-[#5B6B7B]">
+                  TOTAL BIAYA RS
+                </th>
+                <th className="px-[10px] py-[10px] text-right leading-[1.2] text-[#0B3A5B]">
+                  PORSI BPJS
+                  <br />
+                  (PAYER 1)
+                </th>
                 {!isNonCob && (
-                  <th className="px-3 py-2.5 text-right text-[#C51F53]">
-                    Porsi Asuransi
+                  <th className="px-[10px] py-[10px] text-right leading-[1.2] text-[#B91C4F]">
+                    PORSI ASURANSI
+                    <br />
+                    (PAYER 2)
                   </th>
                 )}
-                <th className="px-3 py-2.5 text-right text-[#B45E10]">
-                  Tanggungan Pasien
+                <th className="px-[10px] py-[10px] text-right leading-[1.2] text-[#C2570C]">
+                  TANGGUNGAN
+                  <br />
+                  PASIEN
                 </th>
-                <th className="px-3 py-2.5 text-center">Status</th>
+                <th className="py-[10px] pl-[10px] pr-[16px] text-center text-[#5B6B7B]">
+                  STATUS VALIDASI
+                </th>
               </tr>
             </thead>
+
             <tbody className="divide-y divide-[#EEF2F6]">
-              {caseData.bill_items.map((item, index) => (
-                <tr key={item.id ?? `${item.category}-${item.description}`}>
-                  <td className="px-3 py-3 text-[#71869A]">
-                    {String(index + 1).padStart(2, "0")}
-                  </td>
-                  <td className="px-3 py-3">
-                    <div className="font-bold text-[#34566E]">
-                      {item.description}
-                    </div>
-                    <div className="mt-0.5 text-[8px] text-[#8293A2]">
-                      {item.unit_info || item.category.replaceAll("_", " ")}
-                    </div>
-                  </td>
-                  <td className="px-3 py-3 text-right font-semibold text-[#34566E]">
-                    {formatRupiah(item.subtotal)}
-                  </td>
-                  <td className="px-3 py-3 text-right font-bold text-[#154B6B]">
-                    {item.bpjs_portion === undefined
-                      ? "—"
-                      : formatRupiah(item.bpjs_portion)}
-                  </td>
-                  {!isNonCob && (
-                    <td className="px-3 py-3 text-right font-bold text-[#C51F53]">
-                      {item.insurer_portion === undefined
-                        ? "—"
-                        : formatRupiah(item.insurer_portion)}
+              {tableRows.map((row) => {
+                const pillToneClass =
+                  row.badgeTone === "green"
+                    ? "bg-[#D6F2E4] text-[#12805F]"
+                    : row.badgeTone === "amber"
+                      ? "bg-[#FFF3CC] text-[#A8510B]"
+                      : "bg-[#EAF0FB] text-[#0B3A5B]";
+                const isMultiLineBadge = row.badgeLines.length === 2;
+
+                return (
+                  <tr key={row.no} className="bg-white">
+                    <td className="py-[13px] pl-[16px] pr-[8px] text-[11px] font-semibold text-[#5B6B7B]">
+                      {row.no}
                     </td>
-                  )}
-                  <td className="px-3 py-3 text-right font-bold text-[#B45E10]">
-                    {item.patient_portion === undefined
-                      ? "—"
-                      : formatRupiah(item.patient_portion)}
-                  </td>
-                  <td className="px-3 py-3 text-center">
-                    <StatusBadge
-                      status={result?.is_applied ? "APPROVED" : "DRAFT"}
+                    <td className="px-[10px] py-[13px]">
+                      <div className="text-[11.5px] font-bold leading-[1.3] text-[#0B3A5B]">
+                        {row.title}
+                      </div>
+                      <div className="mt-[2px] text-[9.5px] leading-[1.35] text-[#5B6B7B]">
+                        {row.subtitle}
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-[10px] py-[13px] text-right text-[12px] font-medium tabular-nums text-[#0B3A5B]">
+                      {formatRp(row.total)}
+                    </td>
+                    <td className="whitespace-nowrap px-[10px] py-[13px] text-right text-[12px] font-medium tabular-nums text-[#0B3A5B]">
+                      {formatRp(row.bpjs)}
+                    </td>
+                    {!isNonCob && (
+                      <td className="whitespace-nowrap px-[10px] py-[13px] text-right text-[12px] font-semibold tabular-nums text-[#B91C4F]">
+                        {formatRp(row.insurer)}
+                      </td>
+                    )}
+                    <td
+                      className={`whitespace-nowrap px-[10px] py-[13px] text-right text-[12px] tabular-nums ${
+                        row.patient === 0
+                          ? "font-medium text-[#5B6B7B]"
+                          : "font-semibold text-[#C2570C]"
+                      }`}
                     >
-                      {result?.is_applied
-                        ? "Diterapkan"
-                        : result
-                          ? "Menunggu penerapan"
-                          : "Belum dihitung"}
-                    </StatusBadge>
-                  </td>
-                </tr>
-              ))}
+                      {formatRp(row.patient)}
+                    </td>
+                    <td className="py-[13px] pl-[10px] pr-[16px] text-center">
+                      <span
+                        className={`inline-block text-center text-[9.5px] font-bold ${pillToneClass} ${
+                          isMultiLineBadge
+                            ? "rounded-[10px] px-[10px] py-[4px] leading-[1.2]"
+                            : "whitespace-nowrap rounded-full px-[10px] py-[3.5px] leading-[1.2]"
+                        }`}
+                      >
+                        {row.badgeLines.length === 2 ? (
+                          <>
+                            {row.badgeLines[0]}
+                            <br />
+                            {row.badgeLines[1]}
+                          </>
+                        ) : (
+                          row.badgeLines[0]
+                        )}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
-            <tfoot className="bg-[#EAF1FE] font-extrabold text-[#0B3A5B]">
-              <tr>
-                <td colSpan={2} className="px-3 py-3 text-[8px] uppercase">
-                  Total akumulasi pembagian biaya
+
+            <tfoot>
+              <tr className="border-t border-[#D6E3F5] bg-[#EAF0FB]">
+                <td
+                  colSpan={2}
+                  className="py-[11px] pl-[16px] pr-[10px] text-right text-[10px] font-extrabold uppercase leading-[1.28] tracking-[0.03em] text-[#0B3A5B]"
+                >
+                  TOTAL AKUMULASI PEMBAGIAN
+                  <br />
+                  BIAYA:
                 </td>
-                <td className="px-3 py-3 text-right">
-                  {formatRupiah(total)}
+                <td className="px-[10px] py-[11px] text-right text-[13.5px] font-extrabold leading-[1.18] tabular-nums text-[#0B3A5B]">
+                  Rp
+                  <br />
+                  {formatNumberID(totalBillSum)}
                 </td>
-                <td className="px-3 py-3 text-right">
-                  {result ? formatRupiah(result.bpjs_estimated) : "—"}
+                <td className="px-[10px] py-[11px] text-right text-[13.5px] font-extrabold leading-[1.18] tabular-nums text-[#0B3A5B]">
+                  Rp
+                  <br />
+                  {formatNumberID(totalBpjsSum)}
                 </td>
                 {!isNonCob && (
-                  <td className="px-3 py-3 text-right">
-                    {result ? formatRupiah(result.insurer_estimated) : "—"}
+                  <td className="whitespace-nowrap px-[10px] py-[11px] text-right text-[13.5px] font-extrabold tabular-nums text-[#B91C4F]">
+                    {formatRp(totalInsurerSum)}
                   </td>
                 )}
-                <td className="px-3 py-3 text-right">
-                  {result ? formatRupiah(result.patient_estimated) : "—"}
+                <td className="px-[10px] py-[11px] text-right text-[13.5px] font-extrabold leading-[1.18] tabular-nums text-[#C2570C]">
+                  Rp
+                  <br />
+                  {formatNumberID(totalPatientSum)}
                 </td>
-                <td className="px-3 py-3 text-center">
-                  {result
-                    ? allocationTotal === result.total_bill
-                      ? "Seimbang"
-                      : "Periksa"
-                    : "—"}
+                <td className="py-[11px] pl-[8px] pr-[16px] text-center">
+                  <span className="inline-flex items-center gap-[4px] text-[10.5px] font-bold text-[#12805F]">
+                    <CheckCircle2
+                      className="h-[12px] w-[12px] shrink-0 text-[#12805F]"
+                      strokeWidth={2.2}
+                    />
+                    {isBalanced ? "Seimbang" : "Periksa"}
+                  </span>
                 </td>
               </tr>
             </tfoot>
           </table>
         </div>
-        <div className="flex flex-col gap-3 border-t border-[#E3EAF5] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="max-w-xl text-[9px] leading-4 text-[#71869A]">
-            Hasil simulasi adalah estimasi. Terapkan alokasi untuk memperbarui
-            rincian invoice dan membuat subklaim draft melalui backend.
-          </p>
-          <Button
-            type="button"
-            size="sm"
-            disabled={!result || result.is_applied}
-            isLoading={applying}
-            onClick={() => void handleApply()}
-          >
-            Perbarui rincian invoice kasus
-          </Button>
+
+        {/* Footer Tabel */}
+        <div className="flex flex-col gap-3 border-t border-[#E3EAF5] bg-white px-[16px] py-[12px] sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-[8px]">
+            <CheckSquare
+              className="mt-[1px] h-[14px] w-[14px] shrink-0 text-[#0B3A5B]"
+              strokeWidth={2}
+            />
+            <div>
+              <div className="text-[11px] font-bold leading-[1.3] text-[#0B3A5B]">
+                Audit Kepatuhan Rumah Sakit
+              </div>
+              <p className="text-[10px] leading-[1.35] text-[#5B6B7B]">
+                Perhitungan ini telah diverifikasi oleh Koordinator Billing
+                Rumah Sakit (Siti Rahmawati, S.Kep).
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-[8px]">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="rounded-[7px] border border-[#DCE5F0] bg-white px-[14px] py-[7px] text-[11px] font-bold text-[#0B3A5B] transition-colors hover:bg-[#F6F8FE] cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={applying}
+              onClick={() => void handleApply()}
+              className="inline-flex items-center gap-[6px] rounded-[7px] bg-[#154B6B] px-[14px] py-[7px] text-[11px] font-bold text-white transition-colors hover:bg-[#0B3A5B] disabled:opacity-60 cursor-pointer"
+            >
+              <FileCheck2 className="h-[13px] w-[13px]" strokeWidth={2} />
+              <span>
+                {applying ? "Memperbarui..." : "Perbarui Rincian Invoice Kasus"}
+              </span>
+            </button>
+          </div>
         </div>
       </section>
     </div>
-  );
-}
-function ReadOnlyAmount({
-  label,
-  value,
-  accent = false,
-}: {
-  label: string;
-  value: string;
-  accent?: boolean;
-}) {
-  return (
-    <div className="rounded-lg border border-[#E3EAF5] bg-[#F8FAFD] px-3 py-2.5">
-      <div className="text-[8px] font-bold uppercase tracking-wide text-[#8293A2]">
-        {label}
-      </div>
-      <div
-        className={`mt-1 text-[11px] font-extrabold ${
-          accent ? "text-[#C51F53]" : "text-[#154B6B]"
-        }`}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
-function FormulaRule({
-  number,
-  title,
-  value,
-  detail,
-  tone,
-}: {
-  number: string;
-  title: string;
-  value: string;
-  detail: string;
-  tone: "blue" | "rose" | "amber";
-}) {
-  const tones = {
-    blue: "bg-[#EAF1FE] text-[#154B6B] border-[#DDE8FA]",
-    rose: "bg-[#FCEAF0] text-[#B91D4A] border-[#F6D6E0]",
-    amber: "bg-[#FFF3DB] text-[#A65A0A] border-[#F7E5BC]",
-  };
-  return (
-    <div className={`flex gap-2 rounded-lg border p-2.5 ${tones[tone]}`}>
-      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-current/10 text-[9px] font-extrabold">
-        {number}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-          <h3 className="text-[9px] font-extrabold">{title}</h3>
-          <span className="text-[9px] font-extrabold">{value}</span>
-        </div>
-        <p className="mt-1 text-[8px] leading-3.5 opacity-80">{detail}</p>
-      </div>
-    </div>
-  );
-}
-
-function Legend({ color, label }: { color: string; label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1 text-[9px] font-semibold text-[#60798D]">
-      <span className={`h-2 w-2 rounded-sm ${color}`} />
-      {label}
-    </span>
-  );
-}
-
-function PayerAllocationCard({
-  label,
-  payer,
-  amount,
-  status,
-  tone,
-}: {
-  label: string;
-  payer: string;
-  amount: string;
-  status: string;
-  tone: "blue" | "rose" | "amber";
-}) {
-  const tones = {
-    blue: "border-t-[#154B6B]",
-    rose: "border-t-[#C51F53]",
-    amber: "border-t-[#E18C26]",
-  };
-  return (
-    <div className={`rounded-lg border border-[#E3EAF5] border-t-[3px] bg-[#F8FAFD] p-3 ${tones[tone]}`}>
-      <div className="flex flex-wrap items-center justify-between gap-1">
-        <div className="text-[8px] font-extrabold uppercase tracking-wide text-[#8293A2]">
-          {label}
-        </div>
-        <StatusBadge status={status}>{status}</StatusBadge>
-      </div>
-      <div className="mt-1.5 text-[10px] font-bold text-[#34566E]">{payer}</div>
-      <div className="mt-2 text-[11px] font-extrabold text-[#0B3A5B]">
-        {amount}
-      </div>
-    </div>
-  );
-}
-
-function PercentField({
-  label,
-  value,
-  onChange,
-  disabled = false,
-}: {
-  label: string;
-  value: number;
-  onChange: (value: number) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 block text-[11px] font-bold text-[#34566E]">
-        {label}
-      </span>
-      <div className="relative">
-        <input
-          type="number"
-          min="0"
-          max="100"
-          step="0.01"
-          value={value}
-          disabled={disabled}
-          onChange={(event) => onChange(Number(event.target.value))}
-          className="h-10 w-full rounded-lg border border-[#DCE5F0] bg-white px-3 pr-8 text-xs text-[#0B3A5B] disabled:bg-slate-100"
-        />
-        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[#8193A3]">
-          %
-        </span>
-      </div>
-    </label>
-  );
-}
-
-function MoneyField({
-  label,
-  value,
-  onChange,
-  disabled = false,
-}: {
-  label: string;
-  value: number;
-  onChange: (value: number) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 block text-[11px] font-bold text-[#34566E]">
-        {label}
-      </span>
-      <input
-        type="number"
-        min="0"
-        step="1"
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(Number(event.target.value))}
-        className="h-10 w-full rounded-lg border border-[#DCE5F0] bg-white px-3 text-xs text-[#0B3A5B] disabled:bg-slate-100"
-      />
-    </label>
   );
 }

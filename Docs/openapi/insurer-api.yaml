@@ -32,6 +32,14 @@ paths:
       responses:
         '200':
           description: Login sukses mengembalikan token dan batas otoritas underwriter
+  /api/auth/logout:
+    post:
+      summary: Logout Underwriter Asuransi Swasta
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Logout sukses, token dibuang di sisi klien
   /api/me:
     get:
       summary: Profil Underwriter Asuransi yang Sedang Login

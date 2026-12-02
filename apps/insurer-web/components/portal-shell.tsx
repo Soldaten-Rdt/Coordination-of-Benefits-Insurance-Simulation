@@ -55,12 +55,12 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
     setError("");
     try {
       await api.post("/api/auth/logout");
-      clearToken();
-      router.replace("/login");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Gagal keluar dari portal.");
+    } catch {
+      // Tetap bersihkan sesi lokal jika endpoint logout belum aktif atau sedang offline.
     } finally {
+      clearToken();
       setLoggingOut(false);
+      router.replace("/login");
     }
   }
 

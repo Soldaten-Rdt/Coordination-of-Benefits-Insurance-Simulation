@@ -137,6 +137,7 @@ func (a *App) protectedServiceKey(pattern string, handler http.HandlerFunc) {
 
 func (a *App) registerPayerRoutes() {
 	a.mux.HandleFunc("POST /api/auth/login", a.payerLogin)
+	a.protected("POST /api/auth/logout", a.logout)
 	a.protected("GET /api/me", a.payerMe)
 	a.registerSwaggerRoutes()
 
