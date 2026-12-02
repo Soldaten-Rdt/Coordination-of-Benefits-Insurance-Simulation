@@ -217,7 +217,7 @@ export function ClaimCoordinationPage() {
       : `Rawat Inap Ruang ${activeCase.entitled_class || "Eksekutif"}`;
 
   return (
-    <div className="mx-auto w-full max-w-[900px] space-y-[16px]">
+    <div className="w-full space-y-[16px]">
       {/* Header Halaman */}
       <header className="space-y-[8px]">
         <div className="flex flex-wrap items-center gap-[8px]">

@@ -26,6 +26,12 @@
   --orange: #d9730d;
   --orange-deep: #c2570c;
   --brown-badge: #6b4208;
+  --tint-strong: #e1eafa;
+  --tint-soft: #eef2fb;
+  --pink-bright: #f4527e;
+  --gray-seg: #7c8085;
+  --light-on-navy: #b9d0ea;
+  --orange-warn: #d9731a;
   --shadow-card: 0 4px 18px rgba(11, 58, 91, 0.06);
 }
 
@@ -54,6 +60,12 @@
   --color-orange: #d9730d;
   --color-orange-deep: #c2570c;
   --color-brown-badge: #6b4208;
+  --color-tint-strong: #e1eafa;
+  --color-tint-soft: #eef2fb;
+  --color-pink-bright: #f4527e;
+  --color-gray-seg: #7c8085;
+  --color-light-on-navy: #b9d0ea;
+  --color-orange-warn: #d9731a;
 
   --font-sans: "Plus Jakarta Sans", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

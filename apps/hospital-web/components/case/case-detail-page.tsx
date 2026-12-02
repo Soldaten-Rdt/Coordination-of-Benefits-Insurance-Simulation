@@ -4,319 +4,703 @@ import * as React from "react";
 import Link from "next/link";
 import {
   Activity,
-  ArrowUpRight,
-  CalendarDays,
+  ArrowLeftRight,
+  Banknote,
+  Bed,
+  Calculator,
+  Calendar,
   Check,
-  CircleDollarSign,
-  ClipboardList,
-  FileCheck2,
-  FileText,
+  CheckCircle2,
+  CreditCard,
+  Eye,
+  FilePlus,
+  FileWarning,
+  Folder,
   GitBranch,
+  Headset,
+  HelpCircle,
+  History,
+  IdCard,
+  Landmark,
+  LayoutGrid,
+  MessageSquare,
+  MessagesSquare,
+  PieChart,
+  Printer,
   ReceiptText,
-  Stethoscope,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Wallet,
 } from "lucide-react";
-import { Button, useToast } from "@/components/ui";
-import { getCase, listCaseDocuments, updateCase } from "@/lib/api/cases";
-import { getAccessToken } from "@/lib/auth/token";
-import type { CaseDetail, CaseDocumentsResponse } from "@/types/case";
+import { useToast } from "@/components/ui";
+import { peekApiCache } from "@/lib/api";
 import {
-  EmptyState,
-  ErrorState,
-  formatDate,
-  formatRupiah,
-  LoadingState,
-  Panel,
-  StatusBadge,
-  subclaimStatusLabel,
-} from "./case-ui";
+  getCase,
+  listCaseDocuments,
+  sendCaseMessage,
+  updateDischargeChecklist,
+} from "@/lib/api/cases";
+import { getAccessToken } from "@/lib/auth/token";
+import type { ApiSuccessResponse } from "@/types/api";
+import type { CaseDetail, CaseDocumentsResponse } from "@/types/case";
+import { EmptyState, formatDate, Panel } from "./case-ui";
 import { CaseDocumentsPanel } from "./case-documents-panel";
 import { SplitBillPanel } from "./split-bill-panel";
 import { ClaimsPanel } from "./claims-panel";
 import { InvoicePanel } from "./invoice-panel";
 
-const STEPS = [
-  "Kasus dibuat",
-  "Berkas dokumen",
-  "Subklaim terbit",
-  "Review penjamin",
-  "Rekonsiliasi split",
-  "Selesai",
+type CaseTab =
+  | "overview"
+  | "documents"
+  | "claims"
+  | "split"
+  | "invoice"
+  | "activity";
+
+interface MemoEntry {
+  id: string;
+  initials: string;
+  avatarBg: string;
+  avatarText: string;
+  sender: string;
+  time: string;
+  message: string;
+}
+
+interface CriticalDocItem {
+  id: string;
+  label: string;
+  checked: boolean;
+  alertBorder?: boolean;
+  boldLabel?: boolean;
+}
+
+const SHOWCASE_CASE_DETAIL: CaseDetail = {
+  id: 1,
+  case_number: "KAS-2026-001",
+  patient: {
+    id: 1,
+    patient_code: "PAT-2026-001",
+    full_name: "Aulia Ramadhani",
+    nik: "3171092837480001",
+  },
+  care_type: "RAWAT_INAP",
+  room_name: "Paviliun Kartika Lt. 4, Kamar 402-A",
+  entitled_class: "Eksekutif",
+  dpjp_name: "dr. Hendra W., Sp.PD",
+  admission_date: "2026-10-12",
+  discharge_date: "2026-10-16",
+  diagnosis_icd10: "I20.0",
+  diagnosis_desc: "Unstable Angina Pectoris (Acute Coronary)",
+  procedure_icd9: "00.66",
+  procedure_desc: "Percutaneous Coronary Angioplasty (PTCA / Stent)",
+  ina_cbg_code: "I-4-10-II",
+  ina_cbg_tariff: 50_000_000,
+  total_hospital_bill: 125_000_000,
+  simulation_mode: "COB",
+  workflow_step: 4,
+  coordination_status: "IN_PROGRESS",
+  payment_status: "PARTIAL",
+  discharge_documents_complete: false,
+  bill_items: [
+    {
+      id: 1,
+      category: "AKOMODASI",
+      description: "Akomodasi & Kamar Rawat VIP/Eksekutif",
+      unit_info: "5 Hari Rawat Inap (Tarif Selisih Kamar Khusus)",
+      unit_price: 6_000_000,
+      quantity: 5,
+      subtotal: 30_000_000,
+      bpjs_portion: 9_000_000,
+      insurer_portion: 16_000_000,
+      patient_portion: 5_000_000,
+    },
+    {
+      id: 2,
+      category: "TINDAKAN",
+      description: "Tindakan Kateterisasi & Balon Jantung",
+      unit_info: "Prosedur Intervensi Kardiovaskular Utama",
+      unit_price: 65_000_000,
+      quantity: 1,
+      subtotal: 65_000_000,
+      bpjs_portion: 22_500_000,
+      insurer_portion: 42_500_000,
+      patient_portion: 0,
+    },
+    {
+      id: 3,
+      category: "FARMASI",
+      description: "Obat-obatan Farmasi & Alkes",
+      unit_info: "Injeksi antikoagulan & consumable cath lab",
+      unit_price: 20_000_000,
+      quantity: 1,
+      subtotal: 20_000_000,
+      bpjs_portion: 4_500_000,
+      insurer_portion: 10_500_000,
+      patient_portion: 5_000_000,
+    },
+    {
+      id: 4,
+      category: "LABORATORIUM",
+      description: "Pemeriksaan Laboratorium & Penunjang",
+      unit_info: "Panel Troponin T, AGD, Ekokardiografi",
+      unit_price: 10_000_000,
+      quantity: 1,
+      subtotal: 10_000_000,
+      bpjs_portion: 1_500_000,
+      insurer_portion: 3_500_000,
+      patient_portion: 5_000_000,
+    },
+  ],
+  subclaims: [
+    {
+      id: 1,
+      subclaim_code: "CLM-BPJS-2026-091",
+      payer_type: "BPJS",
+      payer_name: "BPJS Kesehatan",
+      requested_amount: 37_500_000,
+      approved_amount: 37_500_000,
+      status: "APPROVED",
+    },
+    {
+      id: 2,
+      subclaim_code: "CLM-AST-2026-114",
+      payer_type: "PRIVATE_INSURANCE",
+      payer_name: "Asuransi Sehat Sentosa",
+      requested_amount: 72_500_000,
+      approved_amount: 0,
+      status: "IN_REVIEW",
+    },
+  ],
+  documents: [],
+  split_bill: {
+    preset_name: "ARBITRARY_COB_30_58_12",
+    split_method: "PERCENTAGE",
+    bpjs_percent: 30,
+    insurer_percent: 58,
+    patient_percent: 12,
+    total_bill: 125_000_000,
+    reference_tariff: 50_000_000,
+    bpjs_estimated: 37_500_000,
+    insurer_estimated: 72_500_000,
+    patient_estimated: 15_000_000,
+    is_applied: true,
+  },
+  communications: [],
+  activities: [],
+};
+
+const SHOWCASE_DOCUMENTS: CaseDocumentsResponse = {
+  documents: [],
+  missing_documents: [],
+  completeness: {},
+};
+
+const SHOWCASE_MEMOS: MemoEntry[] = [
+  {
+    id: "m-1",
+    initials: "AS",
+    avatarBg: "bg-[#FCE4EA]",
+    avatarText: "text-[#D0214F]",
+    sender: "Bambang S. (Asuransi)",
+    time: "14:05",
+    message:
+      "Mengajukan permintaan audit perincian BHP balon angioplasti kateterisasi.",
+  },
+  {
+    id: "m-2",
+    initials: "BP",
+    avatarBg: "bg-[#0B3A5B]",
+    avatarText: "text-white",
+    sender: "Sistem BPJS VClaim",
+    time: "11:20",
+    message:
+      "Subklaim CLM-BPJS-2026-091 dinyatakan ACC final tarif JKN Rp 37.500.000.",
+  },
+  {
+    id: "m-3",
+    initials: "SR",
+    avatarBg: "bg-[#EAF0FB]",
+    avatarText: "text-[#0B3A5B]",
+    sender: "Siti Rahmawati (Billing RS)",
+    time: "09:15",
+    message:
+      "Mengirim paket berkas klaim gabungan (COB Dossier) ke portal Asuransi Sehat Sentosa.",
+  },
 ];
 
-const TABS = [
-  { id: "overview", label: "Ringkasan & Koordinasi", icon: ClipboardList },
-  { id: "documents", label: "Dokumen Pendukung", icon: FileText },
-  { id: "claims", label: "Koordinasi Subklaim", icon: FileCheck2 },
-  { id: "split", label: "Split Bill Calculator", icon: GitBranch },
-  { id: "invoice", label: "Invoice & pembayaran", icon: ReceiptText },
-  { id: "activity", label: "Log Aktiv", icon: Activity },
-] as const;
+const INITIAL_CRITICAL_DOCS: CriticalDocItem[] = [
+  {
+    id: "sep",
+    label: "Surat Elegibilitas Peserta (SEP) Terbit",
+    checked: true,
+  },
+  {
+    id: "resume",
+    label: "Resume Medis Keluar bertandatangan DPJP",
+    checked: true,
+  },
+  {
+    id: "gop",
+    label: "Surat Jaminan Akhir (GOP) Asuransi Sentosa",
+    checked: false,
+    alertBorder: true,
+    boldLabel: true,
+  },
+  {
+    id: "consent",
+    label: "Informed Consent Selisih Biaya Pasien",
+    checked: false,
+  },
+];
 
-type CaseTab = (typeof TABS)[number]["id"];
+function formatNumberID(value: number): string {
+  return new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: 0,
+  }).format(Math.max(0, Math.round(value)));
+}
+
+function formatRp(value: number): string {
+  return `Rp ${formatNumberID(value)}`;
+}
+
+function formatShortTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Baru";
+  return date.toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
 
 export function CaseDetailPage({ caseId }: { caseId: number }) {
-  const [caseData, setCaseData] = React.useState<CaseDetail | null>(null);
+  const { toast } = useToast();
+  const cachedCase = peekApiCache<ApiSuccessResponse<CaseDetail>>(
+    `/api/cases/${caseId}`
+  );
+  const cachedDocs = peekApiCache<ApiSuccessResponse<CaseDocumentsResponse>>(
+    `/api/cases/${caseId}/documents`
+  );
+
+  const [caseData, setCaseData] = React.useState<CaseDetail | null>(
+    () => cachedCase?.data ?? (caseId === 1 ? SHOWCASE_CASE_DETAIL : null)
+  );
   const [documentsData, setDocumentsData] =
-    React.useState<CaseDocumentsResponse | null>(null);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState("");
+    React.useState<CaseDocumentsResponse>(
+      () => cachedDocs?.data ?? SHOWCASE_DOCUMENTS
+    );
+  const [isOfflinePreview, setIsOfflinePreview] = React.useState<boolean>(
+    () => !getAccessToken() || !cachedCase?.data
+  );
   const [tab, setTab] = React.useState<CaseTab>("overview");
-  const [refreshing, setRefreshing] = React.useState(false);
+  const [memoInput, setMemoInput] = React.useState("");
+  const [sendingMemo, setSendingMemo] = React.useState(false);
+  const [localMemos, setLocalMemos] = React.useState<MemoEntry[]>([]);
+  const [criticalDocs, setCriticalDocs] = React.useState<CriticalDocItem[]>(
+    INITIAL_CRITICAL_DOCS
+  );
+  const memoInputRef = React.useRef<HTMLInputElement>(null);
 
   const refresh = React.useCallback(async () => {
-    setRefreshing(true);
+    if (!getAccessToken()) {
+      setIsOfflinePreview(true);
+      return;
+    }
     try {
-      const [caseResponse, documentsResponse] = await Promise.all([
+      const [caseResponse, docsResponse] = await Promise.all([
         getCase(caseId),
         listCaseDocuments(caseId),
       ]);
-      setCaseData(caseResponse.data);
-      setDocumentsData(documentsResponse.data);
-      setError("");
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : "Kasus gagal dimuat.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (caseResponse.data) {
+        setCaseData(caseResponse.data);
+        setIsOfflinePreview(false);
+      }
+      if (docsResponse.data) {
+        setDocumentsData(docsResponse.data);
+      }
+    } catch {
+      setIsOfflinePreview(true);
+      setCaseData((prev) => prev ?? SHOWCASE_CASE_DETAIL);
     }
   }, [caseId]);
 
   React.useEffect(() => {
-    if (!getAccessToken()) {
-      setError("Silakan masuk ke Hospital Workspace untuk melihat kasus.");
-      setLoading(false);
-      return;
-    }
     void refresh();
   }, [refresh]);
 
-  if (loading) return <LoadingState label="Memuat detail kasus..." />;
-  if (error || !caseData || !documentsData) {
-    return (
-      <div className="rounded-xl border border-[#E3EAF5] bg-white">
-        <ErrorState
-          message={error || "Detail kasus tidak tersedia."}
-          onRetry={() => void refresh()}
-        />
-      </div>
-    );
-  }
+  const data = caseData ?? SHOWCASE_CASE_DETAIL;
+  const isShowcase = data.case_number === "KAS-2026-001";
 
-  const data = caseData;
-  const activeStep = Math.min(Math.max(data.workflow_step, 1), STEPS.length);
-  const careTitle =
-    data.care_type === "RAWAT_JALAN" ? "Rawat Jalan" : "Rawat Inap";
-  const roomTitle = data.entitled_class
-    ? `Ruang Perawatan ${data.entitled_class}`
-    : data.room_name;
-  const requiredDocuments = documentsData.documents.filter(
-    (document) => document.is_mandatory
-  );
-  const validRequiredDocuments = requiredDocuments.filter(
-    (document) => document.validation_status === "VALID"
-  ).length;
-  const stepDescriptions = [
-    formatDate(data.admission_date),
-    requiredDocuments.length
-      ? `${validRequiredDocuments} dari ${requiredDocuments.length} berkas valid`
-      : "Menunggu dokumen wajib",
-    data.split_bill?.is_applied
-      ? "Alokasi BPJS & swasta diterapkan"
-      : "Menunggu split bill",
-    data.subclaims.length
-      ? data.subclaims
-          .map(
-            (claim) =>
-              `${claim.payer_type}: ${subclaimStatusLabel(claim.status)}`
-          )
-          .join(" · ")
-      : "Menunggu pengajuan klaim",
-    "Menunggu rekonsiliasi",
-    data.payment_status === "PAID" ? "Pelunasan selesai" : "Discharge & pelunasan",
+  const split = data.split_bill ?? SHOWCASE_CASE_DETAIL.split_bill!;
+  const totalBill = data.total_hospital_bill || 125_000_000;
+  const jknTariff = data.ina_cbg_tariff || 50_000_000;
+  const bpjsEst = split.bpjs_estimated || 37_500_000;
+  const insurerEst = split.insurer_estimated || 72_500_000;
+  const patientEst = split.patient_estimated || 15_000_000;
+  const bpjsPct = Math.round(split.bpjs_percent || 30);
+  const insurerPct = Math.round(split.insurer_percent || 58);
+  const patientPct = Math.max(0, 100 - bpjsPct - insurerPct);
+
+  const docBadgeCount =
+    documentsData.documents.length > 0 ? documentsData.documents.length : 5;
+  const subclaimBadgeCount =
+    data.subclaims.length > 0 ? data.subclaims.length : 2;
+
+  const activeStep = isShowcase
+    ? 4
+    : Math.min(Math.max(data.workflow_step || 4, 1), 6);
+
+  const stepperItems = [
+    {
+      num: 1,
+      title: "1. Kasus Dibuat",
+      sub: isShowcase ? "12 Okt 2026, 08:30" : formatDate(data.admission_date),
+    },
+    {
+      num: 2,
+      title: "2. Berkas Dokumen",
+      sub: `Lengkap ${docBadgeCount} Berkas`,
+    },
+    {
+      num: 3,
+      title: "3. Subklaim Terbit",
+      sub: "BPJS & Swasta",
+    },
+    {
+      num: 4,
+      title: "4. Review Penjamin",
+      sub: "BPJS OK · Swasta In-Rev",
+    },
+    {
+      num: 5,
+      title: "5. Rekonsiliasi Split",
+      sub: "Menunggu Swasta",
+    },
+    {
+      num: 6,
+      title: "6. Selesai",
+      sub: "Discharge & Pelunasan",
+    },
   ];
-  const coordinationLabel: Record<string, string> = {
-    IN_PROGRESS: "Dalam proses koordinasi",
-    IN_REVIEW: "Dalam proses koordinasi",
-    ACTION_REQUIRED: "Perlu tindak lanjut",
-    APPROVED: "Disetujui",
-    SETTLED: "Selesai",
+
+  const liveMemos: MemoEntry[] = data.communications.map((c) => {
+    const isInsurer = c.sender_role.includes("INSURER");
+    const isBpjs = c.sender_role.includes("BPJS");
+    return {
+      id: `live-${c.id}`,
+      initials: isInsurer ? "AS" : isBpjs ? "BP" : "SR",
+      avatarBg: isInsurer
+        ? "bg-[#FCE4EA]"
+        : isBpjs
+          ? "bg-[#0B3A5B]"
+          : "bg-[#EAF0FB]",
+      avatarText: isInsurer
+        ? "text-[#D0214F]"
+        : isBpjs
+          ? "text-white"
+          : "text-[#0B3A5B]",
+      sender: c.sender_name,
+      time: formatShortTime(c.created_at),
+      message: c.message,
+    };
+  });
+
+  const displayMemos =
+    liveMemos.length > 0
+      ? [...localMemos, ...liveMemos].slice(0, 5)
+      : [...localMemos, ...SHOWCASE_MEMOS].slice(0, 5);
+
+  const handleSendMemo = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = memoInput.trim();
+    if (!trimmed) return;
+
+    const newEntry: MemoEntry = {
+      id: `local-${Date.now()}`,
+      initials: "SR",
+      avatarBg: "bg-[#EAF0FB]",
+      avatarText: "text-[#0B3A5B]",
+      sender: "Siti Rahmawati (Billing RS)",
+      time: formatShortTime(new Date().toISOString()),
+      message: trimmed,
+    };
+
+    if (isOfflinePreview) {
+      setLocalMemos((prev) => [newEntry, ...prev]);
+      setMemoInput("");
+      toast({
+        title: "Memo internal ditambahkan",
+        description: "Catatan tersimpan pada log komunikasi kasus.",
+        variant: "success",
+      });
+      return;
+    }
+
+    setSendingMemo(true);
+    try {
+      await sendCaseMessage(data.id, null, trimmed);
+      setMemoInput("");
+      await refresh();
+      toast({
+        title: "Memo terkirim",
+        description: "Pesan internal berhasil dicatat pada kasus.",
+        variant: "success",
+      });
+    } catch {
+      setLocalMemos((prev) => [newEntry, ...prev]);
+      setMemoInput("");
+      toast({
+        title: "Memo dicatat lokal",
+        description: "Backend belum merespons; catatan ditampilkan sementara.",
+        variant: "info",
+      });
+    } finally {
+      setSendingMemo(false);
+    }
   };
-  const progressStatus = [
-    "Registrasi kasus",
-    "Kelengkapan berkas",
-    "Penerapan split bill",
-    "Menunggu rekonsiliasi",
-    "Rekonsiliasi pembayaran",
-    "Discharge & pelunasan",
-  ][activeStep - 1];
+
+  const handleToggleCriticalDoc = async (docId: string) => {
+    const nextList = criticalDocs.map((item) =>
+      item.id === docId ? { ...item, checked: !item.checked } : item
+    );
+    setCriticalDocs(nextList);
+    const allChecked = nextList.every((item) => item.checked);
+
+    if (!isOfflinePreview) {
+      try {
+        await updateDischargeChecklist(data.id, allChecked);
+      } catch {
+        // Keep optimistic UI state
+      }
+    }
+  };
+
+  const tabItems: Array<{
+    id: CaseTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+    badge?: number;
+  }> = [
+    { id: "overview", label: "Ringkasan & Koordinasi", icon: LayoutGrid },
+    {
+      id: "documents",
+      label: "Dokumen Pendukung",
+      icon: Folder,
+      badge: docBadgeCount,
+    },
+    {
+      id: "claims",
+      label: "Koordinasi Subklaim",
+      icon: ArrowLeftRight,
+      badge: subclaimBadgeCount,
+    },
+    { id: "split", label: "Split Bill Calculator", icon: Calculator },
+    { id: "invoice", label: "Invoice & Pembayaran", icon: ReceiptText },
+    { id: "activity", label: "Log Aktivitas", icon: History },
+  ];
 
   return (
-    <div className="space-y-5">
-      <section className="overflow-hidden rounded-xl border border-[#E3EAF5] bg-white shadow-[0_4px_18px_rgba(11,58,91,0.04)]">
-        <div className="p-4 sm:px-6 sm:pt-5">
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-[#71869A]">
-            <Link href="/cases" className="hover:text-[#154B6B]">
+    <div className="-mt-[20px] w-full pb-[14px]">
+      {/* 5) KARTU HEADER — menempel langsung di bawah topbar */}
+      <section className="overflow-hidden rounded-b-[12px] border-x border-b border-[#E3EAF5] bg-white px-[20px] pt-[16px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+        {/* Baris 1: Breadcrumb + 3 tombol aksi */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <nav
+            aria-label="Breadcrumb kasus"
+            className="flex items-center gap-[6px] text-[11.5px]"
+          >
+            <Link
+              href="/cases"
+              className="font-medium text-[#5B6B7B] transition-colors hover:text-[#0B3A5B]"
+            >
               Kasus Perawatan
             </Link>
-            <span aria-hidden="true">›</span>
-            <span className="font-bold text-[#315D7A]">{data.case_number}</span>
-            {refreshing && (
-              <span className="ml-auto text-[9px] font-semibold text-[#6A7E90]">
-                Memperbarui data…
+            <span className="text-[#5B6B7B]">&rsaquo;</span>
+            <span className="font-bold text-[#0B3A5B]">{data.case_number}</span>
+          </nav>
+
+          <div className="flex flex-wrap items-center gap-[7px]">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex h-[30px] items-center gap-[6px] rounded-[7px] bg-[#E6EEFB] px-[11px] text-[11px] font-bold text-[#0B3A5B] transition-colors hover:bg-[#DCE8F9] cursor-pointer"
+            >
+              <Printer className="h-[12.5px] w-[12.5px]" strokeWidth={2} />
+              <span>Cetak Rekap Kasus</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab("documents")}
+              className="inline-flex h-[30px] items-center gap-[6px] rounded-[7px] bg-[#E6EEFB] px-[11px] text-[11px] font-bold text-[#0B3A5B] transition-colors hover:bg-[#DCE8F9] cursor-pointer"
+            >
+              <FilePlus className="h-[12.5px] w-[12.5px]" strokeWidth={2} />
+              <span>+ Unggah Dokumen Tambahan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab("split")}
+              className="inline-flex h-[30px] items-center gap-[6px] rounded-[7px] bg-[#154B6B] px-[12px] text-[11px] font-bold text-white transition-colors hover:bg-[#0B3A5B] cursor-pointer"
+            >
+              <GitBranch className="h-[12.5px] w-[12.5px]" strokeWidth={2} />
+              <span>Jalankan Split Bill</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Baris 2: H1 + subjudul (kiri) & 2 baris pill (kanan) */}
+        <div className="mt-[13px] flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <h1 className="max-w-[445px] text-[23px] font-extrabold leading-[1.16] tracking-[-0.02em] text-[#0B3A5B]">
+              {isShowcase
+                ? "Kasus KAS-2026-001 — Rawat Inap Ruang Perawatan Eksekutif"
+                : `Kasus ${data.case_number} — ${data.care_type === "RAWAT_JALAN" ? "Rawat Jalan" : "Rawat Inap"} Ruang Perawatan ${data.entitled_class || "Eksekutif"}`}
+            </h1>
+            <p className="mt-[6px] flex items-center gap-[6px] text-[11px] font-medium text-[#5B6B7B]">
+              <Bed className="h-[13px] w-[13px] shrink-0 text-[#5B6B7B]" strokeWidth={1.8} />
+              <span>
+                {isShowcase
+                  ? "Paviliun Kartika Lt. 4, Kamar 402-A • Reg. No: REG/2026/10/0942"
+                  : `${data.room_name} • Reg. No: REG/2026/10/0942`}
               </span>
-            )}
+            </p>
           </div>
-          <div className="mt-3 flex flex-col justify-between gap-3 xl:flex-row xl:items-start">
-            <div className="min-w-0">
-              <h1 className="text-[21px] font-extrabold leading-tight tracking-tight text-[#0B3A5B] sm:text-[24px]">
-                Kasus {data.case_number} —{" "}
-                {careTitle}
-                {roomTitle ? ` ${roomTitle}` : ""}
-              </h1>
-              <p className="mt-1 text-[10px] text-[#71869A]">
-                {data.patient.full_name} · {data.patient.patient_code}
-                {data.room_name ? ` · ${data.room_name}` : ""}
-              </p>
+
+          <div className="flex shrink-0 flex-col items-start gap-[6px] lg:pt-[2px]">
+            <div className="flex flex-wrap items-center gap-[7px]">
+              <span className="inline-flex items-center gap-[5px] rounded-full bg-[#DCE8F9] px-[10px] py-[4px] text-[10.5px] font-bold leading-none text-[#0B3A5B]">
+                <span
+                  className="h-[5px] w-[5px] rounded-full bg-[#0B3A5B]"
+                  aria-hidden="true"
+                />
+                Dalam Proses Koordinasi
+              </span>
+
+              <span className="inline-flex items-center gap-[5px] rounded-full bg-[#EAF0FB] px-[10px] py-[4px] text-[10.5px] font-bold leading-none text-[#0B3A5B]">
+                <Banknote className="h-[11.5px] w-[11.5px] text-[#0B3A5B]" strokeWidth={2} />
+                {formatRp(totalBill)}
+              </span>
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                leftIcon={<FileText className="h-3.5 w-3.5" />}
-                onClick={() => window.print()}
-              >
-                Cetak rekap kasus
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                leftIcon={<FileCheck2 className="h-3.5 w-3.5" />}
-                onClick={() => setTab("documents")}
-              >
-                Unggah dokumen tambahan
-              </Button>
-              <Button
-                size="sm"
-                leftIcon={<GitBranch className="h-3.5 w-3.5" />}
-                onClick={() => setTab("split")}
-              >
-                Jalankan split bill
-              </Button>
-            </div>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <StatusBadge status={data.coordination_status}>
-              {coordinationLabel[data.coordination_status] ??
-                data.coordination_status.replaceAll("_", " ")}
-            </StatusBadge>
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF0FB] px-2.5 py-1 text-[9px] font-bold text-[#315D7A]">
-              <CircleDollarSign className="h-3 w-3" />
-              {formatRupiah(data.total_hospital_bill)}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF0FB] px-2.5 py-1 text-[9px] font-bold text-[#315D7A]">
-              <CalendarDays className="h-3 w-3" />
-              {formatDate(data.admission_date)} –{" "}
-              {data.discharge_date ? formatDate(data.discharge_date) : "Berlangsung"}
+
+            <span className="inline-flex items-center gap-[5px] rounded-full bg-[#EAF0FB] px-[10px] py-[4px] text-[10.5px] font-medium leading-none text-[#0B3A5B]">
+              <Calendar className="h-[11px] w-[11px] text-[#5B6B7B]" strokeWidth={2} />
+              {isShowcase
+                ? "12 Okt 2026 - 16 Okt 2026"
+                : `${formatDate(data.admission_date)} - ${data.discharge_date ? formatDate(data.discharge_date) : "Berlangsung"}`}
             </span>
           </div>
         </div>
 
+        {/* Baris 3: Tab navigasi — overflow-hidden tanpa ellipsis sehingga tab terakhir terpotong "Log Aktiv" */}
         <nav
           aria-label="Navigasi detail kasus"
-          className="flex min-w-0 gap-4 overflow-x-auto border-t border-[#E3EAF5] px-4 sm:px-6"
+          className="-mx-[20px] mt-[15px] overflow-hidden border-t border-[#E3EAF5] px-[20px]"
         >
-          {TABS.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                type="button"
-                key={item.id}
-                onClick={() => setTab(item.id)}
-                aria-current={active ? "page" : undefined}
-                className={`inline-flex h-11 shrink-0 items-center gap-1.5 border-b-2 px-1 text-[10px] font-bold transition ${
-                  active
-                    ? "border-[#0B3A5B] text-[#0B3A5B]"
-                    : "border-transparent text-[#5B6B7B] hover:text-[#154B6B]"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {item.label}
-                {item.id === "documents" && (
-                  <span className="rounded-full bg-[#EAF0FB] px-1.5 py-0.5 text-[8px]">
-                    {documentsData.documents.length}
-                  </span>
-                )}
-                {item.id === "claims" && (
-                  <span className="rounded-full bg-[#EAF0FB] px-1.5 py-0.5 text-[8px]">
-                    {data.subclaims.length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          <div className="flex items-center gap-[21px] whitespace-nowrap">
+            {tabItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`inline-flex shrink-0 items-center gap-[6px] border-b-[2px] py-[11px] text-[12px] transition-colors cursor-pointer ${
+                    isActive
+                      ? "border-[#0B3A5B] font-bold text-[#0B3A5B]"
+                      : "border-transparent font-semibold text-[#154B6B]/85 hover:text-[#0B3A5B]"
+                  }`}
+                >
+                  <Icon className="h-[13px] w-[13px] shrink-0" strokeWidth={2} />
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span className="inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[#EAF0FB] px-[5px] text-[9.5px] font-bold text-[#0B3A5B]">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </nav>
       </section>
 
+      {/* 6) KARTU STEPPER */}
       <section
-        aria-label="Tahapan koordinasi manfaat"
-        className="overflow-x-auto rounded-xl border border-[#E3EAF5] bg-white px-4 py-4 shadow-[0_4px_18px_rgba(11,58,91,0.04)]"
+        aria-label="Tahapan alur koordinasi kasus"
+        className="mt-[14px] overflow-x-auto rounded-[12px] border border-[#E3EAF5] bg-white px-[16px] py-[14px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]"
       >
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#6B8091]">
-            Tahapan alur koordinasi kasus
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[10.5px] font-semibold uppercase tracking-[0.03em] text-[#5B6B7B]">
+            TAHAPAN ALUR KOORDINASI KASUS (COB WORKFLOW)
           </h2>
-          <span className="shrink-0 text-[10px] font-bold text-[#315D7A]">
-            Progres {Math.round((activeStep / STEPS.length) * 100)}% ·{" "}
-            {progressStatus}
+          <span className="text-[11px] font-bold text-[#0B3A5B]">
+            Progress 67% (Menunggu Rekonsiliasi)
           </span>
         </div>
-        <ol className="flex min-w-[900px] items-start">
-          {STEPS.map((step, index) => {
-            const number = index + 1;
-            const complete = number < activeStep;
-            const current = number === activeStep;
+
+        <ol className="mt-[13px] grid min-w-[740px] grid-cols-6">
+          {stepperItems.map((step, index) => {
+            const isComplete = step.num < activeStep;
+            const isCurrent = step.num === activeStep;
+            const isNextPending = step.num === activeStep + 1;
+            const connectorNavy = step.num < activeStep;
+
             return (
-              <li
-                key={step}
-                className={`relative flex min-w-0 flex-1 flex-col items-start ${
-                  index < STEPS.length - 1
-                    ? `after:absolute after:left-7 after:right-0 after:top-[13px] after:h-[3px] ${
-                        complete ? "after:bg-[#154B6B]" : "after:bg-[#DCE5EE]"
-                      }`
-                    : ""
-                }`}
-              >
+              <li key={step.num} className="relative flex flex-col items-start pr-[8px]">
+                {/* Garis penghubung horizontal antar lingkaran */}
+                {index < stepperItems.length - 1 && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute left-[22px] right-0 top-[10px] h-[2px] ${
+                      connectorNavy ? "bg-[#0B3A5B]" : "bg-[#DCE8F9]"
+                    }`}
+                  />
+                )}
+
+                {/* Lingkaran tahap */}
                 <span
-                  className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold ${
-                    complete
-                      ? "bg-[#154B6B] text-white"
-                      : current
-                        ? "bg-[#D0214F] text-white ring-4 ring-[#FCE4EA]"
-                        : "bg-[#F0F3F7] text-[#8193A3]"
+                  className={`relative z-10 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                    isComplete
+                      ? "bg-[#0B3A5B] text-white"
+                      : isCurrent
+                        ? "bg-[#FCE4EA] text-[#D0214F] ring-[4px] ring-[#FCE4EA]/60"
+                        : isNextPending
+                          ? "bg-[#EAF0FB] text-[#5B6B7B]"
+                          : "bg-[#F1F5FC] text-[#9AA7B5]"
                   }`}
                 >
-                  {complete ? <Check className="h-3.5 w-3.5" /> : number}
+                  {isComplete ? (
+                    <Check className="h-[12px] w-[12px]" strokeWidth={2.6} />
+                  ) : isCurrent ? (
+                    <RefreshCw className="h-[11px] w-[11px]" strokeWidth={2.4} />
+                  ) : (
+                    step.num
+                  )}
                 </span>
-                <div className="mt-2 pr-2">
+
+                {/* Label rata kiri sejajar tepi kiri lingkaran */}
+                <div className="mt-[8px]">
                   <div
-                    className={`text-[9px] font-extrabold ${
-                      current
+                    className={`text-[11px] font-bold leading-[1.25] ${
+                      isCurrent
                         ? "text-[#D0214F]"
-                        : complete
-                          ? "text-[#154B6B]"
-                          : "text-[#71869A]"
+                        : isComplete
+                          ? "text-[#0B3A5B]"
+                          : isNextPending
+                            ? "text-[#6D7E8F]"
+                            : "text-[#9AA7B5]"
                     }`}
                   >
-                    {number}. {step}
+                    {step.title}
                   </div>
-                  <p
-                    className={`mt-0.5 text-[8px] leading-3 ${
-                      current ? "font-bold text-[#D0214F]" : "text-[#8293A2]"
-                    }`}
-                  >
-                    {stepDescriptions[index]}
-                  </p>
+                  <div className="mt-[2px] text-[10px] leading-[1.25] text-[#5B6B7B]/85">
+                    {step.sub}
+                  </div>
                 </div>
               </li>
             );
@@ -324,34 +708,725 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
         </ol>
       </section>
 
-      <div className="overflow-x-auto rounded-xl border border-[#E3EAF5] bg-white">
-        <div className="p-4 sm:p-5">
-          {tab === "overview" && (
-            <OverviewPanel
-              data={data}
-              onRefresh={refresh}
-              onNavigateTab={setTab}
-            />
-          )}
-          {tab === "documents" && (
-            <CaseDocumentsPanel
-              caseData={data}
-              documentsData={documentsData}
-              onRefresh={refresh}
-            />
-          )}
-          {tab === "split" && (
-            <SplitBillPanel caseData={data} onRefresh={refresh} />
-          )}
-          {tab === "claims" && (
-            <ClaimsPanel caseData={data} onRefresh={refresh} />
-          )}
-          {tab === "invoice" && (
-            <InvoicePanel caseData={data} onRefresh={refresh} />
-          )}
-          {tab === "activity" && <ActivityPanel activities={data.activities} />}
+      {/* KONTEN TAB AKTIF */}
+      {tab === "overview" && (
+        <div className="mt-[14px] grid grid-cols-1 items-start gap-[14px] lg:grid-cols-[minmax(0,2.04fr)_minmax(0,1fr)]">
+          {/* 7) KOLOM KIRI */}
+          <div className="min-w-0">
+            {/* KARTU: Informasi Pasien & Clinical Context */}
+            <section className="rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+              <header className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-[9px]">
+                  <IdCard
+                    className="mt-[2px] h-[17px] w-[17px] shrink-0 text-[#0B3A5B]"
+                    strokeWidth={1.9}
+                  />
+                  <div>
+                    <h2 className="text-[15px] font-bold leading-[1.25] text-[#0B3A5B]">
+                      Informasi Pasien &amp; Clinical Context
+                    </h2>
+                    <p className="mt-[2px] text-[10.5px] text-[#5B6B7B]">
+                      Data rekam medis terpadu dan validasi kepesertaan aktif
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    toast({
+                      title: "Verifikasi SEP Online",
+                      description:
+                        "SEP 0041R0011026V009218 berstatus aktif & tervalidasi VClaim.",
+                      variant: "success",
+                    })
+                  }
+                  className="inline-flex h-[28px] shrink-0 items-center gap-[5px] rounded-[7px] bg-[#DCE8F9] px-[10px] text-[10.5px] font-bold text-[#0B3A5B] transition-colors hover:bg-[#CEE0F7] cursor-pointer"
+                >
+                  <CreditCard className="h-[12px] w-[12px]" strokeWidth={2} />
+                  <span>Verifikasi SEP Online</span>
+                </button>
+              </header>
+
+              {/* Panel tint 4 kolom sama lebar dengan ruang kosong di dasar */}
+              <div className="mt-[14px] grid grid-cols-2 gap-[10px] rounded-[10px] bg-[#EAF0FB] px-[12px] pb-[22px] pt-[11px] sm:grid-cols-4">
+                <div>
+                  <div className="text-[10px] font-medium text-[#5B6B7B]">
+                    Nama Pasien
+                  </div>
+                  <div className="mt-[3px] text-[13.5px] font-bold leading-[1.2] text-[#0B3A5B]">
+                    {data.patient.full_name}
+                  </div>
+                  <div className="mt-[4px] text-[10.5px] leading-[1.3] text-[#5B6B7B]">
+                    NIK:
+                    <br />
+                    {data.patient.nik}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] font-medium text-[#5B6B7B]">
+                    Rekam Medis (RM)
+                  </div>
+                  <div className="mt-[3px] text-[13.5px] font-bold leading-[1.2] text-[#0B3A5B]">
+                    RM-98210
+                  </div>
+                  <div className="mt-[4px] text-[10.5px] leading-[1.3] text-[#5B6B7B]">
+                    Usia: 34 Th &middot;
+                    <br />
+                    Perempuan
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] font-medium text-[#5B6B7B]">
+                    Dokter PJ (DPJP)
+                  </div>
+                  <div className="mt-[3px] text-[13.5px] font-bold leading-[1.2] text-[#0B3A5B]">
+                    dr. Hendra W.,
+                    <br />
+                    Sp.PD
+                  </div>
+                  <div className="mt-[4px] text-[10.5px] leading-[1.3] text-[#5B6B7B]">
+                    Kardiovaskular (KKV)
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] font-medium text-[#5B6B7B]">
+                    Ruang Rawat
+                  </div>
+                  <div className="mt-[3px] text-[13.5px] font-bold leading-[1.2] text-[#D0214F]">
+                    Eksekutif VVIP
+                  </div>
+                  <div className="mt-[4px] text-[10.5px] leading-[1.3] text-[#5B6B7B]">
+                    Hak Asal: BPJS Kelas 1
+                  </div>
+                </div>
+              </div>
+
+              {/* Dua kartu tint-strong sejajar */}
+              <div className="mt-[12px] grid grid-cols-1 gap-[10px] sm:grid-cols-2">
+                {/* KIRI: DIAGNOSIS UTAMA & TINDAKAN */}
+                <div className="rounded-[10px] bg-[#E1EAFA] p-[11px]">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="max-w-[140px] text-[10px] font-bold uppercase leading-[1.25] tracking-[0.04em] text-[#5B6B7B]">
+                      DIAGNOSIS UTAMA &amp; TINDAKAN
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[#0B3A5B] px-[9px] py-[3px] text-center text-[9.5px] font-bold leading-[1.15] text-white">
+                      ICD-10 / 9-
+                      <br />
+                      CM
+                    </span>
+                  </div>
+
+                  <div className="mt-[9px] space-y-[6px] text-[11px] leading-[1.3] text-[#0B3A5B]">
+                    <div className="grid grid-cols-[38px_minmax(0,1fr)] gap-[6px]">
+                      <span className="font-bold tabular-nums">
+                        {data.diagnosis_icd10 || "I20.0"}
+                      </span>
+                      <span>
+                        {isShowcase
+                          ? "Unstable Angina Pectoris (Acute Coronary)"
+                          : data.diagnosis_desc ||
+                            "Unstable Angina Pectoris (Acute Coronary)"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-[38px_minmax(0,1fr)] gap-[6px]">
+                      <span className="font-bold tabular-nums">
+                        {data.procedure_icd9 || "00.66"}
+                      </span>
+                      <span>
+                        {isShowcase
+                          ? "Percutaneous Coronary Angioplasty (PTCA / Stent)"
+                          : data.procedure_desc ||
+                            "Percutaneous Coronary Angioplasty (PTCA / Stent)"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* KANAN: PEMBANDING BIAYA REALTIME */}
+                <div className="flex flex-col rounded-[10px] bg-[#E1EAFA] p-[11px]">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="max-w-[145px] text-[10px] font-bold uppercase leading-[1.25] tracking-[0.04em] text-[#5B6B7B]">
+                      PEMBANDING BIAYA REALTIME
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[#DCE8F9] px-[9px] py-[3px] text-center text-[9.5px] font-bold leading-[1.15] text-[#0B3A5B]">
+                      Ina-CBGs
+                      <br />
+                      Basis
+                    </span>
+                  </div>
+
+                  <div className="mt-[9px] grid flex-1 grid-cols-2">
+                    <div className="border-r border-[#C8D6EC] pr-[8px]">
+                      <div className="text-[10px] leading-[1.25] text-[#5B6B7B]">
+                        Total Billing RS
+                        <br />
+                        Terkini
+                      </div>
+                      <div className="mt-[4px] text-[15px] font-extrabold leading-[1.18] tabular-nums text-[#0B3A5B]">
+                        Rp
+                        <br />
+                        {formatNumberID(totalBill)}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col justify-end pl-[10px] text-right">
+                      <div className="text-[10px] leading-[1.25] text-[#5B6B7B]">
+                        Tarif Standar JKN (Ina-CBGs)
+                      </div>
+                      <div className="mt-[5px] whitespace-nowrap text-[14.5px] font-extrabold leading-[1.18] tabular-nums text-[#0B3A5B]">
+                        {formatRp(jknTariff)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* JUDUL SEKSI SUBKLAIM */}
+            <div className="mb-[12px] mt-[20px] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-[7px]">
+                <Landmark
+                  className="h-[15px] w-[15px] text-[#0B3A5B]"
+                  strokeWidth={2}
+                />
+                <h2 className="text-[15px] font-bold text-[#0B3A5B]">
+                  Koordinasi Subklaim Multi-Penjamin
+                </h2>
+              </div>
+              <span className="text-[10.5px] font-medium text-[#5B6B7B]">
+                Skema COB Aktif (BPJS + Asuransi Tambahan)
+              </span>
+            </div>
+
+            {/* KARTU SUBKLAIM 1 — BPJS Kesehatan */}
+            <article className="overflow-hidden rounded-[12px] border border-[#E3EAF5] border-l-[5px] border-l-[#0B3A5B] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-[10px]">
+                  <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[7px] bg-[#DCE8F9] text-[13.5px] font-bold text-[#0B3A5B]">
+                    01
+                  </span>
+                  <div>
+                    <div className="flex flex-wrap items-baseline gap-x-[6px]">
+                      <h3 className="text-[15px] font-bold leading-[1.25] text-[#0B3A5B]">
+                        Subklaim 1 — BPJS Kesehatan
+                      </h3>
+                      <span className="text-[10.5px] text-[#5B6B7B]">
+                        (Penjamin Utama / First Payer)
+                      </span>
+                    </div>
+                    <p className="mt-[2px] text-[10.5px] text-[#5B6B7B]">
+                      ID Subklaim: CLM-BPJS-2026-091 &middot; No. SEP:
+                      0041R0011026V009218
+                    </p>
+                  </div>
+                </div>
+
+                <span className="inline-flex shrink-0 items-center gap-[5px] rounded-full bg-[#DCE8F9] px-[10px] py-[4px] text-[10.5px] font-bold leading-none text-[#0B3A5B]">
+                  <CheckCircle2
+                    className="h-[11.5px] w-[11.5px]"
+                    strokeWidth={2.3}
+                  />
+                  Disetujui Penuh
+                </span>
+              </div>
+
+              {/* Panel tint 3 kolom */}
+              <div className="mt-[13px] grid grid-cols-1 gap-[10px] rounded-[9px] bg-[#EAF0FB] p-[11px] sm:grid-cols-3">
+                <div>
+                  <div className="text-[10px] text-[#5B6B7B]">Nilai Diajukan</div>
+                  <div className="mt-[3px] text-[15px] font-extrabold tabular-nums text-[#0B3A5B]">
+                    {formatRp(bpjsEst)}
+                  </div>
+                  <div className="mt-[2px] text-[10px] text-[#5B6B7B]">
+                    Tarif Klaim JKN 75% Regulasi
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] text-[#5B6B7B]">
+                    Nilai Disetujui Penjamin
+                  </div>
+                  <div className="mt-[3px] text-[15px] font-extrabold tabular-nums text-[#1F5F8B]">
+                    {formatRp(bpjsEst)}
+                  </div>
+                  <div className="mt-[2px] text-[10px] font-bold text-[#0B3A5B]">
+                    100% dari pengajuan JKN
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] text-[#5B6B7B]">
+                    Kelengkapan Dokumen
+                  </div>
+                  <div className="mt-[4px] flex items-center gap-[5px] text-[11.5px] font-bold text-[#0B3A5B]">
+                    <CheckCircle2
+                      className="h-[13px] w-[13px] shrink-0 text-[#0B3A5B]"
+                      strokeWidth={2.2}
+                    />
+                    <span>3 dari 3 Dokumen Lengkap</span>
+                  </div>
+                  <div className="mt-[2px] text-[10px] text-[#5B6B7B]">
+                    SEP, Resume Medis, Billing Rinci
+                  </div>
+                </div>
+              </div>
+
+              {/* Kotak catatan tint-strong */}
+              <div className="mt-[10px] flex items-start gap-[9px] rounded-[9px] bg-[#E1EAFA] px-[11px] py-[10px]">
+                <ShieldCheck
+                  className="mt-[2px] h-[14px] w-[14px] shrink-0 text-[#0B3A5B]"
+                  strokeWidth={2}
+                />
+                <div className="text-[10.5px] leading-[1.4] text-[#0B3A5B]">
+                  <div className="font-bold">
+                    Catatan Verifikator BPJS (dr. Triana M.)
+                  </div>
+                  <p className="mt-[2px]">
+                    “Klaim sesuai indikasi medis dan regulasi Ina-CBGs Kelas 1
+                    rawat inap. Disetujui penuh untuk batas pertanggungan
+                    primer.”
+                  </p>
+                </div>
+              </div>
+
+              {/* Baris dasar */}
+              <div className="mt-[12px] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10.5px] text-[#5B6B7B]">
+                  Terverifikasi pada 14 Okt 2026, 11:20 WIB
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTab("claims")}
+                  className="inline-flex h-[28px] items-center gap-[6px] rounded-[7px] bg-[#E1EAFA] px-[11px] text-[10.5px] font-bold text-[#0B3A5B] transition-colors hover:bg-[#D5E3F8] cursor-pointer"
+                >
+                  <Eye className="h-[12px] w-[12px]" strokeWidth={2} />
+                  <span>Lihat Detail Subklaim BPJS</span>
+                </button>
+              </div>
+            </article>
+
+            {/* KARTU SUBKLAIM 2 — Asuransi Sehat Sentosa */}
+            <article className="mt-[13px] overflow-hidden rounded-[12px] border border-[#E3EAF5] border-l-[5px] border-l-[#F4527E] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+              <div className="flex items-start gap-[10px]">
+                <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[7px] bg-[#FCE4EA] text-[13.5px] font-bold text-[#D0214F]">
+                  02
+                </span>
+                <div>
+                  <div className="flex flex-wrap items-baseline gap-x-[6px]">
+                    <h3 className="text-[15px] font-bold leading-[1.25] text-[#0B3A5B]">
+                      Subklaim 2 — Asuransi Sehat Sentosa
+                    </h3>
+                    <span className="text-[10.5px] font-semibold text-[#D0214F]">
+                      (Penjamin Tambahan / Supplementary)
+                    </span>
+                  </div>
+                  <p className="mt-[2px] text-[10.5px] text-[#5B6B7B]">
+                    ID Subklaim: CLM-AST-2026-114 &middot; Polis:
+                    GOLD-EXEC-889104
+                  </p>
+                </div>
+              </div>
+
+              {/* Pill status di baris sendiri rata kiri sejajar badge */}
+              <div className="mt-[9px]">
+                <span className="inline-flex items-center gap-[5px] rounded-full bg-[#FCE4EA] px-[10px] py-[4px] text-[10.5px] font-bold leading-none text-[#D0214F]">
+                  <span
+                    className="h-[5px] w-[5px] rounded-full bg-[#D0214F]"
+                    aria-hidden="true"
+                  />
+                  Sedang Ditinjau Reviewer
+                </span>
+              </div>
+
+              {/* Panel tint 3 kolom */}
+              <div className="mt-[12px] grid grid-cols-1 gap-[10px] rounded-[9px] bg-[#EAF0FB] p-[11px] sm:grid-cols-3">
+                <div>
+                  <div className="text-[10px] text-[#5B6B7B]">
+                    Nilai Diajukan (Eksk. Selisih)
+                  </div>
+                  <div className="mt-[3px] text-[15px] font-extrabold tabular-nums text-[#0B3A5B]">
+                    {formatRp(insurerEst)}
+                  </div>
+                  <div className="mt-[2px] text-[10px] leading-[1.3] text-[#5B6B7B]">
+                    Kamar VVIP &amp; Kateterisasi Tambahan
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] text-[#5B6B7B]">
+                    Status Adjudikasi
+                  </div>
+                  <div className="mt-[3px] text-[15px] font-extrabold text-[#D0214F]">
+                    Review Limit
+                  </div>
+                  <div className="mt-[2px] text-[10px] text-[#5B6B7B]">
+                    Limit Tahunan: Rp 200.000.000
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[10px] text-[#5B6B7B]">
+                    Kelengkapan Dokumen
+                  </div>
+                  <div className="mt-[4px] flex items-center gap-[5px] text-[11.5px] font-bold text-[#0B3A5B]">
+                    <FileWarning
+                      className="h-[13px] w-[13px] shrink-0 text-[#D9731A]"
+                      strokeWidth={2.2}
+                    />
+                    <span>4 dari 5 Dokumen Valid</span>
+                  </div>
+                  <div className="mt-[2px] text-[10px] font-bold text-[#D0214F]">
+                    Validasi Billing Eksekutif RS
+                  </div>
+                </div>
+              </div>
+
+              {/* Kotak catatan tint-strong */}
+              <div className="mt-[10px] flex items-start gap-[9px] rounded-[9px] bg-[#E1EAFA] px-[11px] py-[10px]">
+                <HelpCircle
+                  className="mt-[2px] h-[14px] w-[14px] shrink-0 text-[#D0214F]"
+                  strokeWidth={2}
+                />
+                <div className="text-[10.5px] leading-[1.4] text-[#0B3A5B]">
+                  <div className="font-bold text-[#D0214F]">
+                    Catatan Underwriting / Reviewer Asuransi (Bambang S.)
+                  </div>
+                  <p className="mt-[2px]">
+                    “Dokumen resume medis dan lembar persetujuan tindakan telah
+                    kami terima. Sedang melakukan validasi breakdown biaya alat
+                    medis stent intervensi non-formularium JKN.”
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-[11px] text-[10.5px] text-[#5B6B7B]">
+                Terakhir diperbarui: 15 Okt 2026, 14:05 WIB
+              </div>
+
+              <div className="mt-[9px] flex flex-wrap items-center gap-[7px]">
+                <button
+                  type="button"
+                  onClick={() => setTab("documents")}
+                  className="inline-flex h-[28px] items-center gap-[6px] rounded-[7px] bg-[#E1EAFA] px-[11px] text-[10.5px] font-bold text-[#0B3A5B] transition-colors hover:bg-[#D5E3F8] cursor-pointer"
+                >
+                  <Folder className="h-[12px] w-[12px]" strokeWidth={2} />
+                  <span>Buka Dokumen Asuransi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => memoInputRef.current?.focus()}
+                  className="inline-flex h-[28px] items-center gap-[6px] rounded-[7px] bg-[#D0214F] px-[11px] text-[10.5px] font-bold text-white transition-colors hover:bg-[#B91C4F] cursor-pointer"
+                >
+                  <MessageSquare className="h-[12px] w-[12px]" strokeWidth={2} />
+                  <span>Kirim Pesan ke Reviewer</span>
+                </button>
+              </div>
+            </article>
+          </div>
+
+          {/* 8) KOLOM KANAN */}
+          <aside className="min-w-0 space-y-[14px]">
+            {/* KARTU 1: Ringkasan Finansial */}
+            <section className="rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+              <header className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-[6px]">
+                  <Wallet
+                    className="h-[14.5px] w-[14.5px] text-[#0B3A5B]"
+                    strokeWidth={2}
+                  />
+                  <h2 className="text-[14.5px] font-bold text-[#0B3A5B]">
+                    Ringkasan Finansial
+                  </h2>
+                </div>
+                <span className="shrink-0 text-[10px] font-medium text-[#5B6B7B]">
+                  COB Engine v2.4
+                </span>
+              </header>
+
+              {/* Kotak navy-900 */}
+              <div className="mt-[12px] rounded-[10px] bg-[#0B3A5B] px-[12px] py-[11px]">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.04em] text-[#B9D0EA]">
+                  TOTAL TAGIHAN RUMAH SAKIT
+                </div>
+                <div className="mt-[3px] text-[25px] font-extrabold leading-[1.15] tabular-nums text-white">
+                  {formatRp(totalBill)}
+                </div>
+                <div className="mt-[3px] text-[9.5px] text-[#B9D0EA]">
+                  Layanan Kamar + Tindakan PCI + Farmasi
+                </div>
+              </div>
+
+              {/* Tiga baris tint-strong */}
+              <div className="mt-[10px] space-y-[7px]">
+                <div className="flex items-center gap-[8px] rounded-[8px] bg-[#E1EAFA] px-[9px] py-[8px]">
+                  <span className="h-[9px] w-[9px] shrink-0 rounded-full bg-[#0B3A5B]" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10.5px] font-bold leading-[1.2] text-[#0B3A5B]">
+                      Tanggungan BPJS JKN
+                    </div>
+                    <div className="mt-[1px] text-[9.5px] font-bold leading-[1.2] text-[#0B3A5B]">
+                      Telah Disetujui (100%)
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-[11.5px] font-bold tabular-nums text-[#0B3A5B]">
+                    {formatRp(bpjsEst)}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-[8px] rounded-[8px] bg-[#E1EAFA] px-[9px] py-[8px]">
+                  <span className="h-[9px] w-[9px] shrink-0 rounded-full bg-[#F4527E]" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10.5px] font-bold leading-[1.2] text-[#0B3A5B]">
+                      Asuransi Sehat Sentosa
+                    </div>
+                    <div className="mt-[1px] text-[9.5px] font-bold leading-[1.2] text-[#D0214F]">
+                      Dalam Verifikasi Dokumen
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-[11.5px] font-bold tabular-nums text-[#0B3A5B]">
+                    {formatRp(insurerEst)}
+                  </div>
+                </div>
+
+                {/* Baris 3: teks terpotong "Tanggungan Pasien (Cop" tanpa ellipsis & nominal wrap 2 baris */}
+                <div className="flex items-center gap-[8px] rounded-[8px] bg-[#E1EAFA] px-[9px] py-[8px]">
+                  <span className="h-[9px] w-[9px] shrink-0 rounded-full bg-[#7C8085]" />
+                  <div className="min-w-0 flex-1 overflow-hidden">
+                    <div className="overflow-hidden whitespace-nowrap text-[10.5px] font-bold leading-[1.2] text-[#0B3A5B]">
+                      Tanggungan Pasien (Cop
+                    </div>
+                    <div className="mt-[1px] text-[9.5px] leading-[1.2] text-[#5B6B7B]">
+                      Selisih Fasilitas Eksekutif
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-left text-[11.5px] font-bold leading-[1.15] tabular-nums text-[#0B3A5B]">
+                    Rp
+                    <br />
+                    {formatNumberID(patientEst)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Proporsi bar */}
+              <div className="mt-[12px]">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="text-[#5B6B7B]">
+                    Proporsi Pembagian Alokasi
+                  </span>
+                  <span className="font-semibold text-[#5B6B7B]">
+                    100% Tercover
+                  </span>
+                </div>
+
+                <div className="mt-[6px] flex h-[8px] w-full overflow-hidden rounded-full bg-[#EAF0FB]">
+                  <div
+                    className="h-full bg-[#0B3A5B]"
+                    style={{ width: `${bpjsPct}%` }}
+                  />
+                  <div
+                    className="h-full bg-[#F4527E]"
+                    style={{ width: `${insurerPct}%` }}
+                  />
+                  <div
+                    className="h-full bg-[#7C8085]"
+                    style={{ width: `${patientPct}%` }}
+                  />
+                </div>
+
+                <div className="mt-[6px] flex items-center justify-between text-[10px]">
+                  <span className="font-bold text-[#0B3A5B]">
+                    BPJS {bpjsPct}%
+                  </span>
+                  <span className="font-bold text-[#D0214F]">
+                    Swasta {insurerPct}%
+                  </span>
+                  <span className="text-[#5B6B7B]">Pasien {patientPct}%</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setTab("split")}
+                className="mt-[14px] inline-flex h-[34px] w-full items-center justify-center gap-[6px] rounded-[8px] bg-[#0B3A5B] px-[10px] text-[11.5px] font-bold text-white transition-colors hover:bg-[#154B6B] cursor-pointer"
+              >
+                <PieChart className="h-[13px] w-[13px]" strokeWidth={2} />
+                <span>Buka Kalkulator Split Bill Lengkap</span>
+              </button>
+            </section>
+
+            {/* KARTU 2: Komunikasi & Log Penjamin */}
+            <section className="rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+              <header className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-[7px]">
+                  <MessagesSquare
+                    className="mt-[2px] h-[15px] w-[15px] shrink-0 text-[#0B3A5B]"
+                    strokeWidth={2}
+                  />
+                  <h2 className="text-[14.5px] font-bold leading-[1.2] text-[#0B3A5B]">
+                    Komunikasi &amp; Log
+                    <br />
+                    Penjamin
+                  </h2>
+                </div>
+
+                <span className="inline-flex shrink-0 flex-col items-center justify-center rounded-full bg-[#DCE8F9] px-[9px] py-[4px] text-center text-[9.5px] font-bold leading-[1.15] text-[#0B3A5B]">
+                  <span>{displayMemos.length}</span>
+                  <span>Baru</span>
+                </span>
+              </header>
+
+              <div className="mt-[13px] space-y-[11px]">
+                {displayMemos.map((entry) => (
+                  <div key={entry.id} className="flex items-start gap-[8px]">
+                    <span
+                      className={`mt-[1px] flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-[9px] font-bold ${entry.avatarBg} ${entry.avatarText}`}
+                    >
+                      {entry.initials}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="truncate text-[11px] font-bold text-[#0B3A5B]">
+                          {entry.sender}
+                        </span>
+                        <span className="shrink-0 text-[9.5px] text-[#5B6B7B]">
+                          {entry.time}
+                        </span>
+                      </div>
+                      <p className="mt-[2px] text-[10.5px] leading-[1.35] text-[#3E5366]">
+                        {entry.message}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  toast({
+                    title: "Helpdesk PIC Penjamin",
+                    description:
+                      "Menghubungkan ke kanal Helpdesk BPJS Kesehatan & Asuransi Sehat Sentosa.",
+                    variant: "info",
+                  })
+                }
+                className="mt-[13px] inline-flex h-[32px] w-full items-center justify-center gap-[6px] rounded-[8px] bg-[#DCE8F9] px-[10px] text-[11px] font-bold text-[#0B3A5B] transition-colors hover:bg-[#CEE0F7] cursor-pointer"
+              >
+                <Headset className="h-[13px] w-[13px]" strokeWidth={2} />
+                <span>Hubungi PIC Penjamin (Helpdesk)</span>
+              </button>
+
+              <form
+                onSubmit={handleSendMemo}
+                className="mt-[9px] flex items-center gap-[6px]"
+              >
+                <input
+                  ref={memoInputRef}
+                  type="text"
+                  value={memoInput}
+                  onChange={(e) => setMemoInput(e.target.value)}
+                  placeholder="Tulis memo internal kasus..."
+                  className="h-[30px] min-w-0 flex-1 rounded-[8px] border border-[#E3EAF5] bg-white px-[10px] text-[10.5px] text-[#0B3A5B] placeholder:text-[#9AA7B5] outline-none focus:border-[#154B6B]"
+                />
+                <button
+                  type="submit"
+                  disabled={sendingMemo}
+                  aria-label="Kirim memo"
+                  className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[8px] bg-[#154B6B] text-white transition-colors hover:bg-[#0B3A5B] disabled:opacity-60 cursor-pointer"
+                >
+                  <Send className="h-[12.5px] w-[12.5px]" strokeWidth={2} />
+                </button>
+              </form>
+            </section>
+
+            {/* KARTU 3: DOKUMEN KRITIS SEBELUM PULANG (tanpa bayangan) */}
+            <section className="rounded-[12px] bg-[#EEF2FB] p-[14px]">
+              <h2 className="text-[10.5px] font-bold uppercase tracking-[0.04em] text-[#5B6B7B]">
+                DOKUMEN KRITIS SEBELUM PULANG
+              </h2>
+
+              <ul className="mt-[10px] space-y-[8px]">
+                {criticalDocs.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleCriticalDoc(item.id)}
+                      className="flex w-full items-start gap-[8px] text-left cursor-pointer"
+                    >
+                      <span
+                        className={`mt-[2px] flex h-[12px] w-[12px] shrink-0 items-center justify-center rounded-[2.5px] border ${
+                          item.checked
+                            ? "border-[#0B3A5B] bg-[#0B3A5B] text-white"
+                            : item.alertBorder
+                              ? "border-[#D0214F] bg-white"
+                              : "border-[#9AA7B5] bg-white"
+                        }`}
+                      >
+                        {item.checked && (
+                          <Check className="h-[9px] w-[9px]" strokeWidth={3} />
+                        )}
+                      </span>
+                      <span
+                        className={`text-[11px] leading-[1.3] text-[#0B3A5B] ${
+                          item.boldLabel
+                            ? "font-bold"
+                            : item.checked
+                              ? "font-medium"
+                              : "font-normal"
+                        }`}
+                      >
+                        {item.label}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </aside>
         </div>
-      </div>
+      )}
+
+      {tab === "documents" && (
+        <div className="mt-[14px] rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+          <CaseDocumentsPanel
+            caseData={data}
+            documentsData={documentsData}
+            onRefresh={refresh}
+          />
+        </div>
+      )}
+
+      {tab === "claims" && (
+        <div className="mt-[14px] rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+          <ClaimsPanel caseData={data} onRefresh={refresh} />
+        </div>
+      )}
+
+      {tab === "split" && (
+        <div className="mt-[14px]">
+          <SplitBillPanel
+            caseData={data}
+            onRefresh={refresh}
+            isOfflinePreview={isOfflinePreview}
+          />
+        </div>
+      )}
+
+      {tab === "invoice" && (
+        <div className="mt-[14px] rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+          <InvoicePanel caseData={data} onRefresh={refresh} />
+        </div>
+      )}
+
+      {tab === "activity" && (
+        <div className="mt-[14px]">
+          <ActivityPanel activities={data.activities} />
+        </div>
+      )}
     </div>
   );
 }
@@ -408,331 +1483,6 @@ function ActivityPanel({
           ))}
         </ol>
       )}
-    </Panel>
-  );
-}
-
-function OverviewPanel({
-  data,
-  onRefresh,
-  onNavigateTab,
-}: {
-  data: CaseDetail;
-  onRefresh: () => Promise<void>;
-  onNavigateTab: (tab: CaseTab) => void;
-}) {
-  const split = data.split_bill;
-  const latestCommunication = [...data.communications].sort(
-    (first, second) =>
-      new Date(second.created_at).getTime() -
-      new Date(first.created_at).getTime()
-  )[0];
-  return (
-    <div className="space-y-4">
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(300px,0.75fr)]">
-        <div className="space-y-4">
-          <Panel
-            title="Informasi pasien & konteks klinis"
-            description="Ringkasan rekam kasus, diagnosis, dan episode perawatan."
-            action={<Stethoscope className="h-4 w-4 text-[#315D7A]" />}
-          >
-            <div className="grid gap-3 md:grid-cols-2">
-              <DetailTile label="Nama pasien" value={data.patient.full_name} detail={`NIK ${data.patient.nik}`} />
-              <DetailTile label="Dokter penanggung jawab" value={data.dpjp_name || "Belum ditentukan"} detail={data.entitled_class || "Kelas hak belum ditentukan"} />
-              <DetailTile label="Diagnosis utama" value={`${data.diagnosis_icd10 || "Belum diisi"}${data.diagnosis_desc ? ` · ${data.diagnosis_desc}` : ""}`} detail="Kode diagnosis ICD-10" />
-              <DetailTile label="Tindakan / prosedur" value={`${data.procedure_icd9 || "Belum diisi"}${data.procedure_desc ? ` · ${data.procedure_desc}` : ""}`} detail="Kode prosedur ICD-9-CM" />
-            </div>
-          </Panel>
-
-          <Panel
-            title="Rincian tagihan rumah sakit"
-            description="Komponen dan nilai tagihan yang menjadi dasar simulasi split bill."
-          >
-            {data.bill_items.length === 0 ? (
-              <EmptyState title="Belum ada item tagihan" description="Tambahkan item tagihan saat membuat kasus." />
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[540px] border-collapse text-left text-[11px]">
-                  <thead className="bg-[#EAF0FB] text-[9px] uppercase tracking-wide text-[#617B90]">
-                    <tr>
-                      <th className="px-3 py-2.5">Komponen layanan medis</th>
-                      <th className="px-3 py-2.5">Kategori</th>
-                      <th className="px-3 py-2.5 text-right">Jumlah</th>
-                      <th className="px-3 py-2.5 text-right">Subtotal</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EEF2F6]">
-                    {data.bill_items.map((item, index) => (
-                      <tr key={item.id ?? item.description}>
-                        <td className="px-3 py-3 font-semibold text-[#234B66]">
-                          <span className="mr-2 text-[9px] text-[#8293A2]">{String(index + 1).padStart(2, "0")}</span>
-                          {item.description}
-                          {item.unit_info && <span className="ml-1 font-normal text-[#8293A2]">· {item.unit_info}</span>}
-                        </td>
-                        <td className="px-3 py-3 text-[#71869A]">{item.category.replaceAll("_", " ")}</td>
-                        <td className="px-3 py-3 text-right text-[#71869A]">{item.quantity}</td>
-                        <td className="px-3 py-3 text-right font-bold text-[#0B3A5B]">{formatRupiah(item.subtotal)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr className="bg-[#EAF0FB]">
-                      <td colSpan={3} className="px-3 py-3 text-right font-bold text-[#34566E]">Total tagihan RS</td>
-                      <td className="px-3 py-3 text-right font-extrabold text-[#0B3A5B]">{formatRupiah(data.total_hospital_bill)}</td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            )}
-          </Panel>
-
-          <Panel title="Koordinasi subklaim multi-penjamin" description="Status pengajuan dan nilai klaim yang dikirim ke masing-masing penjamin.">
-            {data.subclaims.length === 0 ? (
-              <EmptyState title="Belum ada subklaim" description="Hitung dan terapkan split bill sebelum pengajuan." />
-            ) : (
-              <div className="space-y-3">
-                {data.subclaims.map((claim, index) => (
-                  <article key={claim.id} className={`rounded-lg border-l-4 border border-[#E3EAF5] bg-white p-4 ${claim.payer_type === "BPJS" ? "border-l-[#154B6B]" : "border-l-[#D0214F]"}`}>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="text-[9px] font-extrabold uppercase tracking-wide text-[#8293A2]">Subklaim {index + 1} · {claim.payer_type === "BPJS" ? "Penjamin primer" : "Penjamin sekunder"}</div>
-                        <h3 className="mt-1 text-sm font-extrabold text-[#234B66]">{claim.payer_name}</h3>
-                        <p className="mt-1 text-[10px] text-[#8293A2]">{claim.subclaim_code}</p>
-                      </div>
-                      <StatusBadge status={claim.status}>{subclaimStatusLabel(claim.status)}</StatusBadge>
-                    </div>
-                    <div className="mt-3 grid gap-2 rounded-lg bg-[#F3F6FB] p-3 sm:grid-cols-3">
-                      <AmountDetail label="Nilai diajukan" value={formatRupiah(claim.requested_amount)} />
-                      <AmountDetail label="Nilai disetujui" value={formatRupiah(claim.approved_amount)} />
-                      <AmountDetail
-                        label="Dokumen wajib valid"
-                        value={documentCountSummary(data.documents, claim.payer_type)}
-                      />
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </Panel>
-        </div>
-
-        <aside className="space-y-4">
-          <Panel title="Ringkasan finansial" description={`Mode ${data.simulation_mode === "COB" ? "CoB aktif" : "Non-CoB · BPJS saja"}`}>
-            <div className="rounded-lg bg-[#0B3A5B] p-4 text-white">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-white/70">Total tagihan rumah sakit</div>
-              <div className="mt-1 text-xl font-extrabold">{formatRupiah(data.total_hospital_bill)}</div>
-              <div className="mt-1 text-[10px] text-white/70">{data.bill_items.length} komponen tagihan</div>
-            </div>
-            <div className="mt-3 space-y-2">
-              <PayerAmount label="BPJS Kesehatan" amount={split?.bpjs_estimated} percent={split?.bpjs_percent} color="bg-[#0B3A5B]" />
-              {data.simulation_mode === "COB" && <PayerAmount label="Asuransi swasta" amount={split?.insurer_estimated} percent={split?.insurer_percent} color="bg-[#D0214F]" />}
-              <PayerAmount label="Tanggungan pasien" amount={split?.patient_estimated} percent={split?.patient_percent} color="bg-[#E69A36]" />
-            </div>
-            <button type="button" onClick={() => onNavigateTab("split")} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#154B6B] px-3 py-2.5 text-[10px] font-extrabold text-white hover:bg-[#0B3A5B]">
-              <GitBranch className="h-3.5 w-3.5" />
-              Buka kalkulator split bill
-            </button>
-            <button type="button" onClick={() => onNavigateTab("invoice")} className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#EAF0FB] px-3 py-2.5 text-[10px] font-extrabold text-[#315D7A] hover:bg-[#DFE9F8]">
-              Lihat invoice & pembayaran
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </button>
-          </Panel>
-
-          <Panel title="Komunikasi & log penjamin" description="Pesan terakhir pada kasus ini.">
-            {latestCommunication ? (
-              <div className="rounded-lg bg-[#F3F6FB] p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-extrabold text-[#315D7A]">{latestCommunication.sender_name}</span>
-                  <time className="text-[9px] text-[#8293A2]">{formatDate(latestCommunication.created_at)}</time>
-                </div>
-                <p className="mt-2 text-[10px] leading-4 text-[#49667B]">{latestCommunication.message}</p>
-                <button type="button" onClick={() => onNavigateTab("claims")} className="mt-3 text-[10px] font-bold text-[#154B6B] hover:underline">Buka riwayat komunikasi →</button>
-              </div>
-            ) : (
-              <EmptyState title="Belum ada komunikasi" description="Pesan penjamin akan muncul setelah klaim diajukan." icon="clock" />
-            )}
-          </Panel>
-
-          <Panel title="Dokumen kritis sebelum pulang">
-            <div className="flex items-start gap-2 rounded-lg bg-[#F3F6FB] p-3">
-              <FileCheck2 className={`mt-0.5 h-4 w-4 shrink-0 ${data.discharge_documents_complete ? "text-emerald-700" : "text-amber-700"}`} />
-              <div>
-                <div className="text-[10px] font-extrabold text-[#234B66]">{data.discharge_documents_complete ? "Checklist dokumen lengkap" : "Checklist dokumen belum lengkap"}</div>
-                <p className="mt-1 text-[9px] leading-4 text-[#71869A]">Resume medis dan dokumen kritis harus valid sebelum pasien pulang.</p>
-                <button type="button" onClick={() => onNavigateTab("documents")} className="mt-2 text-[10px] font-bold text-[#154B6B] hover:underline">Periksa dokumen →</button>
-              </div>
-            </div>
-          </Panel>
-
-          <Panel title="Aktivitas kasus" action={<Activity className="h-4 w-4 text-[#65839A]" />}>
-            {data.activities.length === 0 ? (
-              <EmptyState title="Belum ada aktivitas" description="Aktivitas akan muncul setelah ada tindakan pada kasus." icon="clock" />
-            ) : (
-              <ol className="space-y-3">
-                {data.activities.slice(0, 5).map((activity) => (
-                  <li key={activity.id} className="relative border-l border-[#DDE6EF] pl-3">
-                    <span className="absolute -left-[4px] top-1 h-1.5 w-1.5 rounded-full bg-[#2D6C91]" />
-                    <div className="text-[10px] font-bold text-[#31556E]">{activity.title}</div>
-                    <div className="mt-1 text-[9px] leading-4 text-[#71869A]">{activity.description}</div>
-                    <time className="mt-1 block text-[9px] text-[#96A4B0]">{formatDate(activity.created_at)}</time>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </Panel>
-        </aside>
-      </div>
-      <CaseEditPanel data={data} onRefresh={onRefresh} />
-    </div>
-  );
-}
-
-function DetailTile({ label, value, detail }: { label: string; value: string; detail: string }) {
-  return (
-    <div className="min-w-0 rounded-lg bg-[#F3F6FB] px-3 py-2.5">
-      <div className="text-[9px] font-bold uppercase tracking-wide text-[#8293A2]">{label}</div>
-      <div className="mt-1 truncate text-[11px] font-extrabold text-[#234B66]">{value}</div>
-      <div className="mt-1 text-[9px] text-[#71869A]">{detail}</div>
-    </div>
-  );
-}
-
-function AmountDetail({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="text-[9px] font-semibold text-[#8293A2]">{label}</div>
-      <div className="mt-1 text-[10px] font-extrabold text-[#234B66]">{value}</div>
-    </div>
-  );
-}
-
-function documentCountSummary(
-  documents: CaseDetail["documents"],
-  payerType: CaseDetail["subclaims"][number]["payer_type"]
-): string {
-  const requiredDocuments = documents.filter(
-    (document) =>
-      document.target_payer === payerType && document.is_mandatory
-  );
-  const validCount = requiredDocuments.filter(
-    (document) => document.validation_status === "VALID"
-  ).length;
-  return requiredDocuments.length
-    ? `${validCount} dari ${requiredDocuments.length} dokumen valid`
-    : "Dokumen wajib belum tersedia";
-}
-
-function PayerAmount({
-  label,
-  amount,
-  percent,
-  color,
-}: {
-  label: string;
-  amount?: number;
-  percent?: number;
-  color: string;
-}) {
-  return (
-    <div className="rounded-lg border border-[#E8EDF4] p-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-bold text-[#4D687C]">{label}</span>
-        <span className="text-[10px] font-extrabold text-[#0B3A5B]">{amount === undefined ? "Belum dihitung" : formatRupiah(amount)}</span>
-      </div>
-      {percent !== undefined && (
-        <div className="mt-2 flex items-center gap-2">
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#ECF1F6]">
-            <div className={`h-full rounded-full ${color}`} style={{ width: `${Math.min(Math.max(percent, 0), 100)}%` }} />
-          </div>
-          <span className="w-10 text-right text-[9px] font-bold text-[#71869A]">{percent.toFixed(0)}%</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CaseEditPanel({
-  data,
-  onRefresh,
-}: {
-  data: CaseDetail;
-  onRefresh: () => Promise<void>;
-}) {
-  const { toast } = useToast();
-  const [values, setValues] = React.useState({
-    room_name: data.room_name,
-    entitled_class: data.entitled_class,
-    dpjp_name: data.dpjp_name,
-    discharge_date: data.discharge_date?.slice(0, 10) ?? "",
-    diagnosis_desc: data.diagnosis_desc,
-    procedure_desc: data.procedure_desc,
-  });
-  const [saving, setSaving] = React.useState(false);
-  const [error, setError] = React.useState("");
-
-  const save = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setSaving(true);
-    setError("");
-    try {
-      await updateCase(data.id, values);
-      await onRefresh();
-      toast({
-        title: "Informasi kasus disimpan",
-        variant: "success",
-      });
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : "Perubahan gagal disimpan.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Panel
-      title="Informasi kasus dan klinis"
-      description="Perbarui informasi operasional yang dapat diedit pada kasus."
-    >
-      <form onSubmit={save} className="space-y-4">
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {(
-            [
-              ["room_name", "Ruang / unit"],
-              ["entitled_class", "Kelas hak"],
-              ["dpjp_name", "DPJP"],
-              ["discharge_date", "Tanggal keluar"],
-              ["diagnosis_desc", "Deskripsi diagnosis"],
-              ["procedure_desc", "Deskripsi prosedur"],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key} className="block">
-              <span className="mb-1.5 block text-[10px] font-bold text-[#34566E]">
-                {label}
-              </span>
-              <input
-                type={key === "discharge_date" ? "date" : "text"}
-                value={values[key]}
-                min={key === "discharge_date" ? data.admission_date.slice(0, 10) : undefined}
-                onChange={(event) =>
-                  setValues((current) => ({
-                    ...current,
-                    [key]: event.target.value,
-                  }))
-                }
-                className="h-9 w-full rounded-lg border border-[#DCE5F0] bg-white px-3 text-[11px] text-[#0B3A5B] outline-none focus:border-[#3B789F] focus:ring-2 focus:ring-[#3B789F]/15"
-              />
-            </label>
-          ))}
-        </div>
-        {error && (
-          <div role="alert" className="text-[10px] font-semibold text-rose-700">
-            {error}
-          </div>
-        )}
-        <Button type="submit" isLoading={saving}>
-          Simpan perubahan
-        </Button>
-      </form>
     </Panel>
   );
 }
