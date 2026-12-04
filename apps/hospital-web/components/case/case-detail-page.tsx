@@ -44,7 +44,13 @@ import {
 import { getAccessToken } from "@/lib/auth/token";
 import type { ApiSuccessResponse } from "@/types/api";
 import type { CaseDetail, CaseDocumentsResponse } from "@/types/case";
-import { EmptyState, formatDate, Panel } from "./case-ui";
+import {
+  EmptyState,
+  formatDate,
+  Panel,
+  StatusBadge,
+  subclaimStatusLabel,
+} from "./case-ui";
 import { CaseDocumentsPanel } from "./case-documents-panel";
 import { SplitBillPanel } from "./split-bill-panel";
 import { ClaimsPanel } from "./claims-panel";
@@ -285,15 +291,21 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
   );
 
   const [caseData, setCaseData] = React.useState<CaseDetail | null>(
-    () => cachedCase?.data ?? (caseId === 1 ? SHOWCASE_CASE_DETAIL : null)
+    () =>
+      cachedCase?.data ??
+      (!getAccessToken() && caseId === 1 ? SHOWCASE_CASE_DETAIL : null)
   );
   const [documentsData, setDocumentsData] =
     React.useState<CaseDocumentsResponse>(
       () => cachedDocs?.data ?? SHOWCASE_DOCUMENTS
     );
   const [isOfflinePreview, setIsOfflinePreview] = React.useState<boolean>(
-    () => !getAccessToken() || !cachedCase?.data
+    () => !getAccessToken()
   );
+  const [loadingCase, setLoadingCase] = React.useState<boolean>(
+    () => Boolean(getAccessToken() && !cachedCase?.data)
+  );
+  const [refreshError, setRefreshError] = React.useState<string | null>(null);
   const [tab, setTab] = React.useState<CaseTab>("overview");
   const [memoInput, setMemoInput] = React.useState("");
   const [sendingMemo, setSendingMemo] = React.useState(false);
@@ -306,32 +318,82 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
   const refresh = React.useCallback(async () => {
     if (!getAccessToken()) {
       setIsOfflinePreview(true);
+      setLoadingCase(false);
       return;
     }
     try {
-      const [caseResponse, docsResponse] = await Promise.all([
-        getCase(caseId),
-        listCaseDocuments(caseId),
-      ]);
-      if (caseResponse.data) {
-        setCaseData(caseResponse.data);
-        setIsOfflinePreview(false);
+      const caseResponse = await getCase(caseId);
+      if (!caseResponse.data) {
+        throw new Error("Hospital Service returned no case data.");
       }
-      if (docsResponse.data) {
-        setDocumentsData(docsResponse.data);
+      setCaseData(caseResponse.data);
+      setIsOfflinePreview(false);
+      setRefreshError(null);
+      try {
+        const docsResponse = await listCaseDocuments(caseId);
+        if (docsResponse.data) setDocumentsData(docsResponse.data);
+      } catch (error) {
+        setRefreshError(
+          error instanceof Error
+            ? error.message
+            : "Dokumen kasus gagal diperbarui."
+        );
       }
-    } catch {
-      setIsOfflinePreview(true);
-      setCaseData((prev) => prev ?? SHOWCASE_CASE_DETAIL);
+    } catch (error) {
+      setRefreshError(
+        error instanceof Error
+          ? error.message
+          : "Data kasus gagal diperbarui."
+      );
+    } finally {
+      setLoadingCase(false);
     }
   }, [caseId]);
 
   React.useEffect(() => {
     void refresh();
+    if (!getAccessToken()) return;
+
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    const intervalId = window.setInterval(refreshWhenVisible, 15000);
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
   }, [refresh]);
 
+  if (!caseData && !isOfflinePreview) {
+    return (
+      <div
+        className="rounded-[12px] border border-[#E3EAF5] bg-white p-6 text-sm text-[#5B6B7B]"
+        role={refreshError ? "alert" : "status"}
+      >
+        <p>
+          {loadingCase
+            ? "Memuat data kasus..."
+            : refreshError ?? "Data kasus belum tersedia."}
+        </p>
+        {!loadingCase && (
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="mt-3 rounded-[7px] bg-[#154B6B] px-3 py-2 text-xs font-bold text-white"
+          >
+            Coba lagi
+          </button>
+        )}
+      </div>
+    );
+  }
+
   const data = caseData ?? SHOWCASE_CASE_DETAIL;
-  const isShowcase = isOfflinePreview && data.case_number === "KAS-2026-001";
+  const isShowcase =
+    isOfflinePreview && data.case_number === "KAS-2026-001";
 
   const totalBill = data.total_hospital_bill || 0;
   const jknTariff = data.ina_cbg_tariff || 0;
@@ -435,22 +497,71 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
     : documentsData.documents.length;
   const subclaimBadgeCount = isOfflinePreview ? 2 : data.subclaims.length;
 
+  const insurerDocuments = data.documents.filter(
+    (document) => document.target_payer === "PRIVATE_INSURANCE"
+  );
+  const validInsurerDocuments = insurerDocuments.filter(
+    (document) => document.validation_status === "VALID"
+  ).length;
+  const insurerStatus = insurerClaim?.status ?? "IN_REVIEW";
+  const unresolvedSubclaims = data.subclaims.filter(
+    (claim) => claim.status !== "APPROVED" && claim.status !== "REJECTED"
+  );
+  const allSubclaimsDecided =
+    data.subclaims.length > 0 && unresolvedSubclaims.length === 0;
+  const hasSubclaimRevision = unresolvedSubclaims.some(
+    (claim) => claim.status === "REVISION_REQUIRED"
+  );
+  const hasPendingBPJS = unresolvedSubclaims.some(
+    (claim) => claim.payer_type === "BPJS" && claim.status !== "REVISION_REQUIRED"
+  );
+  const hasPendingInsurer = unresolvedSubclaims.some(
+    (claim) =>
+      claim.payer_type === "PRIVATE_INSURANCE" &&
+      claim.status !== "REVISION_REQUIRED"
+  );
+  const reconciliationSubtitle =
+    data.subclaims.length === 0
+      ? "Subklaim belum tersedia"
+      : hasSubclaimRevision
+        ? "Menunggu revisi Hospital"
+        : allSubclaimsDecided
+          ? "Siap direkonsiliasi"
+          : `Menunggu ${[
+              hasPendingBPJS ? "BPJS" : null,
+              hasPendingInsurer ? "Swasta" : null,
+            ]
+              .filter(Boolean)
+              .join(" & ") || "keputusan penjamin"}`;
+  const insurerPolicyNumber =
+    insurerClaim?.policy_number || (isShowcase ? "GOLD-EXEC-889104" : null);
+
   const activeStep = isShowcase
     ? 4
     : Math.min(Math.max(data.workflow_step || 1, 1), 6);
+  const isWorkflowComplete =
+    data.payment_status === "PAID" || data.workflow_step >= 6;
   const progressPercent = isShowcase
     ? 67
-    : Math.round((activeStep / 6) * 100);
+    : isWorkflowComplete
+      ? 100
+      : Math.round((activeStep / 6) * 100);
   const progressLabel = isShowcase
     ? "Menunggu Rekonsiliasi"
-    : [
-        "Registrasi Kasus",
-        "Kelengkapan Berkas",
-        "Penerapan Split Bill",
-        "Review Penjamin",
-        "Menunggu Pelunasan",
-        "Selesai",
-      ][activeStep - 1];
+    : isWorkflowComplete
+      ? "Selesai"
+      : data.coordination_status === "ACTION_REQUIRED"
+        ? "Perlu Tindakan Hospital"
+        : allSubclaimsDecided
+          ? "Menunggu Rekonsiliasi"
+          : [
+              "Registrasi Kasus",
+              "Kelengkapan Berkas",
+              "Penerapan Split Bill",
+              "Review Penjamin",
+              "Menunggu Pelunasan",
+              "Selesai",
+            ][activeStep - 1];
 
   const coordinationBadgeLabel = isShowcase
     ? "Dalam Proses Koordinasi"
@@ -486,16 +597,12 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
       title: "4. Review Penjamin",
       sub: isShowcase
         ? "BPJS OK · Swasta In-Rev"
-        : `BPJS: ${bpjsClaim?.status ?? "—"} · Swasta: ${insurerClaim?.status ?? "—"}`,
+        : `BPJS: ${bpjsStatusInfo.label} · Swasta: ${insurerStatusInfo.label}`,
     },
     {
       num: 5,
       title: "5. Rekonsiliasi Split",
-      sub:
-        data.coordination_status === "APPROVED" ||
-        data.coordination_status === "SETTLED"
-          ? "Siap Pelunasan"
-          : "Menunggu Penjamin",
+      sub: reconciliationSubtitle,
     },
     {
       num: 6,
@@ -624,6 +731,21 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
 
   return (
     <div className="-mt-[20px] w-full pb-[14px]">
+      {refreshError && (
+        <div
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+          role="alert"
+        >
+          <span>Gagal memperbarui data kasus: {refreshError}</span>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="font-bold underline"
+          >
+            Coba lagi
+          </button>
+        </div>
+      )}
       {/* 5) KARTU HEADER — menempel langsung di bawah topbar */}
       <section className="overflow-hidden rounded-b-[12px] border-x border-b border-[#E3EAF5] bg-white px-[20px] pt-[16px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
         {/* Baris 1: Breadcrumb + 3 tombol aksi */}
@@ -1162,6 +1284,7 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
             </article>
 
             {/* KARTU SUBKLAIM 2 — Asuransi Sehat Sentosa */}
+            {(insurerClaim || isShowcase) && (
             <article className="mt-[13px] overflow-hidden rounded-[12px] border border-[#E3EAF5] border-l-[5px] border-l-[#F4527E] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
               <div className="flex items-start gap-[10px]">
                 <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[7px] bg-[#FCE4EA] text-[13.5px] font-bold text-[#D0214F]">
@@ -1180,8 +1303,10 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                   <p className="mt-[2px] text-[10.5px] text-[#5B6B7B]">
                     ID Subklaim:{" "}
                     {insurerClaim?.subclaim_code ||
-                      (isShowcase ? "CLM-AST-2026-114" : "Belum diterbitkan")}{" "}
-                    &middot; Polis: GOLD-EXEC-889104
+                      (isShowcase ? "CLM-AST-2026-114" : "Belum diterbitkan")}
+                    {insurerPolicyNumber && (
+                      <> &middot; Polis: {insurerPolicyNumber}</>
+                    )}
                   </p>
                 </div>
               </div>
@@ -1209,7 +1334,9 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                     {formatRp(insurerClaim?.requested_amount ?? insurerEst)}
                   </div>
                   <div className="mt-[2px] text-[10px] leading-[1.3] text-[#5B6B7B]">
-                    Kamar VVIP &amp; Kateterisasi Tambahan
+                    {insurerClaim
+                      ? "Pengajuan penjamin tambahan"
+                      : "Kamar VVIP & Kateterisasi Tambahan"}
                   </div>
                 </div>
 
@@ -1233,7 +1360,13 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                         : insurerStatusInfo.label}
                   </div>
                   <div className="mt-[2px] text-[10px] text-[#5B6B7B]">
-                    Limit Tahunan: Rp 200.000.000
+                    {insurerStatus === "APPROVED"
+                      ? `Disetujui: ${formatRp(insurerClaim?.approved_amount ?? 0)}`
+                      : insurerStatus === "REVISION_REQUIRED"
+                        ? "Menunggu tindak lanjut dari Hospital"
+                        : insurerStatus === "REJECTED"
+                          ? "Keputusan akhir penjamin"
+                          : "Menunggu keputusan final penjamin"}
                   </div>
                 </div>
 
@@ -1247,13 +1380,23 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                       strokeWidth={2.2}
                     />
                     <span>
-                      {isShowcase || insurerDocs.length === 0
-                        ? "4 dari 5 Dokumen Valid"
-                        : `${insurerValidDocs} dari ${insurerDocs.length} Dokumen Valid`}
+                      {insurerDocuments.length > 0
+                        ? `${validInsurerDocuments} dari ${insurerDocuments.length} Dokumen Valid`
+                        : isShowcase
+                          ? "4 dari 5 Dokumen Valid"
+                          : insurerDocs.length > 0
+                            ? `${insurerValidDocs} dari ${insurerDocs.length} Dokumen Valid`
+                            : "Belum ada dokumen"}
                     </span>
                   </div>
                   <div className="mt-[2px] text-[10px] font-bold text-[#D0214F]">
-                    Validasi Billing Eksekutif RS
+                    {insurerDocuments.some(
+                      (document) => document.validation_status !== "VALID"
+                    )
+                      ? "Dokumen menunggu validasi"
+                      : isShowcase
+                        ? "Validasi Billing Eksekutif RS"
+                        : "Dokumen penjamin telah valid"}
                   </div>
                 </div>
               </div>
@@ -1280,11 +1423,15 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
               </div>
 
               <div className="mt-[11px] text-[10.5px] text-[#5B6B7B]">
+                Terakhir diperbarui:{" "}
                 {insurerClaim?.last_synced_at
-                  ? `Terakhir diperbarui: ${formatDate(insurerClaim.last_synced_at)}`
+                  ? new Date(insurerClaim.last_synced_at).toLocaleString(
+                      "id-ID",
+                      { dateStyle: "medium", timeStyle: "short" }
+                    )
                   : isShowcase
-                    ? "Terakhir diperbarui: 15 Okt 2026, 14:05 WIB"
-                    : "Belum tersinkron dengan portal Asuransi"}
+                    ? "15 Okt 2026, 14:05 WIB"
+                    : "Belum ada pembaruan"}
               </div>
 
               <div className="mt-[9px] flex flex-wrap items-center gap-[7px]">
@@ -1306,6 +1453,7 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                 </button>
               </div>
             </article>
+            )}
           </div>
 
           {/* 8) KOLOM KANAN */}

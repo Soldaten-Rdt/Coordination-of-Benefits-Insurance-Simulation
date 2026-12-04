@@ -31,6 +31,17 @@ type ClaimResponseBundle struct {
 	DecidedAt         time.Time                `json:"decidedAt"`
 }
 
+type ClaimStatusUpdate struct {
+	ResourceType string    `json:"resourceType"`
+	ClaimID      string    `json:"claimId"`
+	CaseNumber   string    `json:"caseNumber"`
+	PayerType    string    `json:"payerType"`
+	Status       string    `json:"status"`
+	ReviewerName string    `json:"reviewerName"`
+	Notes        string    `json:"notes"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
 type CommunicationMessage struct {
 	ResourceType string    `json:"resourceType"`
 	ClaimID      string    `json:"claimId"`

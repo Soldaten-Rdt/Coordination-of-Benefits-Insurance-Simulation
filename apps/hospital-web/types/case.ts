@@ -75,15 +75,16 @@ export interface CaseSubclaim {
   subclaim_code: string;
   payer_type: "BPJS" | "PRIVATE_INSURANCE";
   payer_name: string;
-  sep_number?: string;
+  sep_number?: string | null;
+  policy_number?: string | null;
   requested_amount: number;
   approved_amount: number;
   non_cover_deduction?: number;
-  deduction_reason?: string;
-  reviewer_name?: string;
-  reviewer_notes?: string;
-  last_synced_at?: string | null;
+  deduction_reason?: string | null;
   status: SubclaimStatus;
+  reviewer_name?: string | null;
+  reviewer_notes?: string | null;
+  last_synced_at?: string | null;
 }
 
 export interface CaseCommunication {

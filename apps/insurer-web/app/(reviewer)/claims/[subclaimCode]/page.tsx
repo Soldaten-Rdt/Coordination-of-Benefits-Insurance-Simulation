@@ -198,6 +198,12 @@ export default function ClaimDetailPage() {
   const numericDeduction = Number(String(deduction).replace(/\D/g, "")) || 0;
   const currentPreviewKey = `${numericDeduction}:${reason.trim()}`;
   const previewIsCurrent = Boolean(preview && currentPreviewKey === previewKey);
+  const canSyncReviewStatus =
+    claim?.status === "SUBMITTED" || claim?.status === "IN_REVIEW";
+  const reviewStatusButtonLabel =
+    claim?.status === "SUBMITTED"
+      ? "Mulai Review"
+      : "Sinkronkan status ke Hospital";
 
   async function markInReview() {
     setNotice("");
@@ -207,7 +213,7 @@ export default function ClaimDetailPage() {
         status: "IN_REVIEW",
         notes: "Klaim sekunder mulai ditinjau adjudikator.",
       });
-      setNotice("Status klaim diperbarui menjadi Dalam Review.");
+      setNotice("Status klaim telah disinkronkan dengan Hospital.");
       load();
     } catch (cause) {
       setNoticeError(
@@ -490,13 +496,13 @@ export default function ClaimDetailPage() {
                   {statusLabel(claim.status)}
                 </span>
 
-                {claim.status === "SUBMITTED" && (
+                {canSyncReviewStatus && (
                   <button
                     type="button"
                     onClick={markInReview}
                     className="rounded-full border border-[#DCE8F9] bg-[#F4F7FD] px-[10px] py-[3.5px] text-[10.5px] font-bold text-[#154B6B] hover:bg-[#DCE8F9] cursor-pointer"
                   >
-                    Mulai Review
+                    {reviewStatusButtonLabel}
                   </button>
                 )}
               </div>

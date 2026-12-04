@@ -131,21 +131,21 @@ func (a *App) insurerDashboardSummary(w http.ResponseWriter, r *http.Request) {
 
 	response.OK(w, map[string]interface{}{
 		"kpi": map[string]interface{}{
-			"total_claims":               total,
-			"pending_review":             pending,
-			"in_review":                  inReview,
-			"revision_required":          revision,
-			"approved_this_month":        approvedMonth,
-			"rejected_or_deductions":     deductionsCount,
-			"total_deductions_amount":    totalDeductionsAmount,
-			"current_user_entity":        userEntity,
+			"total_claims":                total,
+			"pending_review":              pending,
+			"in_review":                   inReview,
+			"revision_required":           revision,
+			"approved_this_month":         approvedMonth,
+			"rejected_or_deductions":      deductionsCount,
+			"total_deductions_amount":     totalDeductionsAmount,
+			"current_user_entity":         userEntity,
 			"underwriter_authority_limit": authorityLimit,
 		},
 		"policy_parameters": map[string]interface{}{
-			"cob_rule":                "Sekunder setelah BPJS Kesehatan (Primary)",
-			"annual_limit_inpatient":  200000000,
-			"room_daily_limit":        3500000,
-			"non_cover_items_policy":  "Suplemen vitamin non-injeksi, obat herbal, BHP estetika/kenyamanan di luar klausul rawat inap",
+			"cob_rule":               "Sekunder setelah BPJS Kesehatan (Primary)",
+			"annual_limit_inpatient": 200000000,
+			"room_daily_limit":       3500000,
+			"non_cover_items_policy": "Suplemen vitamin non-injeksi, obat herbal, BHP estetika/kenyamanan di luar klausul rawat inap",
 		},
 		"decision_distribution": distribution,
 		"recent_claims":         recentClaims,
@@ -435,10 +435,17 @@ func (a *App) patchInsurerClaimStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	p, _ := middleware.PrincipalFrom(r.Context())
-	res, err := a.db.Exec(r.Context(), `
-		UPDATE insurer_claims SET status = $1 WHERE subclaim_code = $2`, input.Status, subclaimCode)
-	if err != nil || res.RowsAffected() == 0 {
+	var caseNumber string
+	err := a.db.QueryRow(r.Context(), `
+		UPDATE insurer_claims SET status = $1
+		WHERE subclaim_code = $2
+		RETURNING case_number`, input.Status, subclaimCode).Scan(&caseNumber)
+	if err == pgx.ErrNoRows {
 		response.Fail(w, http.StatusNotFound, "CLAIM_NOT_FOUND", "Claim not found")
+		return
+	}
+	if err != nil {
+		response.Fail(w, http.StatusInternalServerError, "CLAIM_UPDATE_FAILED", "Could not update claim status")
 		return
 	}
 
@@ -451,7 +458,32 @@ func (a *App) patchInsurerClaimStatus(w http.ResponseWriter, r *http.Request) {
 		VALUES((SELECT id FROM insurer_claims WHERE subclaim_code = $1), $2, 'STATUS_UPDATED', $3)`,
 		subclaimCode, p.Name, note)
 
-	response.OK(w, map[string]interface{}{"subclaim_code": subclaimCode, "status": input.Status})
+	update := contracts.ClaimStatusUpdate{
+		ResourceType: "ClaimStatus",
+		ClaimID:      subclaimCode,
+		CaseNumber:   caseNumber,
+		PayerType:    "PRIVATE_INSURANCE",
+		Status:       input.Status,
+		ReviewerName: p.Name,
+		Notes:        note,
+		UpdatedAt:    time.Now().UTC(),
+	}
+	hospitalBaseURL := getServiceURL("HOSPITAL_URL", "http://hospital-api:8081")
+	callbackEndpoint := httpclient.Endpoint(hospitalBaseURL, "/api/webhooks/claim-status")
+	client := httpclient.New("insurer")
+	ctxTimeout, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	if err = client.PostJSON(ctxTimeout, callbackEndpoint, update); err != nil {
+		_, _ = a.db.Exec(r.Context(), `
+			INSERT INTO insurer_claim_logs(claim_id, actor_name, action, notes)
+			VALUES((SELECT id FROM insurer_claims WHERE subclaim_code = $1), 'System', 'STATUS_CALLBACK_FAILED', $2)`,
+			subclaimCode, fmt.Sprintf("Status tersimpan, tetapi sinkronisasi ke RS gagal (%s): %v", callbackEndpoint, err))
+		response.Fail(w, http.StatusBadGateway, "HOSPITAL_STATUS_SYNC_FAILED",
+			fmt.Sprintf("Status tersimpan di insurer, tetapi gagal disinkronkan ke Hospital: %v", err))
+		return
+	}
+
+	response.OK(w, map[string]interface{}{"subclaim_code": subclaimCode, "status": input.Status, "hospital_synced": true})
 }
 
 // T-205: Adjudicate Preview (Simulation of Non-Cover Deductions & Excess Impact)
@@ -529,12 +561,12 @@ func (a *App) previewInsurerAdjudication(w http.ResponseWriter, r *http.Request)
 	}
 
 	response.OK(w, map[string]interface{}{
-		"requested_amount":                 reqAmount,
-		"non_cover_deduction":              input.NonCoverDeduction,
-		"recommended_approved_amount":      recommendedApproved,
-		"initial_patient_excess":           initialPatientExcess,
-		"patient_additional_excess":        patientAdditionalExcess,
-		"final_patient_excess":             finalPatientExcess,
+		"requested_amount":                  reqAmount,
+		"non_cover_deduction":               input.NonCoverDeduction,
+		"recommended_approved_amount":       recommendedApproved,
+		"initial_patient_excess":            initialPatientExcess,
+		"patient_additional_excess":         patientAdditionalExcess,
+		"final_patient_excess":              finalPatientExcess,
 		"coverage_percentage_of_total_bill": coveragePercent,
 	})
 }
@@ -659,6 +691,9 @@ func (a *App) decideInsurerClaim(w http.ResponseWriter, r *http.Request) {
 			INSERT INTO insurer_claim_logs(claim_id, actor_name, action, notes)
 			VALUES($1, 'System', 'CALLBACK_FAILED', $2)`,
 			claim.ID, fmt.Sprintf("Gagal mengirim webhook callback ke RS (%s): %v", callbackEndpoint, err))
+		response.Fail(w, http.StatusBadGateway, "HOSPITAL_DECISION_SYNC_FAILED",
+			fmt.Sprintf("Keputusan tersimpan di insurer, tetapi gagal disinkronkan ke Hospital: %v", err))
+		return
 	} else {
 		_, _ = a.db.Exec(r.Context(), `
 			INSERT INTO insurer_claim_logs(claim_id, actor_name, action, notes)
