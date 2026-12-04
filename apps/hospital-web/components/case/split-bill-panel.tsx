@@ -547,11 +547,82 @@ export function SplitBillPanel({
   );
 
   const useShowcaseExact =
+    isOfflinePreview &&
     isShowcaseCase &&
     !hasLocalEdits &&
     preset === "ARBITRARY_COB_30_58_12" &&
     displayResult.bpjs_estimated === 37_500_000 &&
     displayResult.insurer_estimated === 72_500_000;
+
+  const payerBadge = (
+    status: string | undefined,
+    fallback: { label: string; bg: string; text: string }
+  ) => {
+    switch (status) {
+      case "APPROVED":
+        return {
+          label: "Disetujui Penuh",
+          bg: "bg-[#D6F2E4]",
+          text: "text-[#12805F]",
+        };
+      case "IN_REVIEW":
+        return {
+          label: "Sedang Ditinjau",
+          bg: "bg-[#FFE4C4]",
+          text: "text-[#A8510B]",
+        };
+      case "SUBMITTED":
+        return {
+          label: "Diajukan",
+          bg: "bg-[#DCE8F9]",
+          text: "text-[#1F5F8B]",
+        };
+      case "REVISION_REQUIRED":
+        return {
+          label: "Perlu Revisi",
+          bg: "bg-[#FCE4EA]",
+          text: "text-[#D0214F]",
+        };
+      case "REJECTED":
+        return {
+          label: "Ditolak",
+          bg: "bg-[#FCE4EA]",
+          text: "text-[#D0214F]",
+        };
+      case "DRAFT":
+        return {
+          label: "Draft",
+          bg: "bg-[#EAF0FB]",
+          text: "text-[#5B6B7B]",
+        };
+      default:
+        return fallback;
+    }
+  };
+
+  const bpjsBadge = payerBadge(
+    isOfflinePreview ? undefined : bpjsClaim?.status,
+    { label: "Disetujui Penuh", bg: "bg-[#D6F2E4]", text: "text-[#12805F]" }
+  );
+  const insurerBadge = payerBadge(
+    isOfflinePreview ? undefined : insurerClaim?.status,
+    { label: "Sedang Ditinjau", bg: "bg-[#FFE4C4]", text: "text-[#A8510B]" }
+  );
+  const patientPaymentBadge = isOfflinePreview
+    ? { label: "Parsial Terbayar", bg: "bg-[#DCE8F9]", text: "text-[#1F5F8B]" }
+    : caseData.payment_status === "PAID"
+      ? { label: "Lunas", bg: "bg-[#D6F2E4]", text: "text-[#12805F]" }
+      : caseData.payment_status === "PARTIAL"
+        ? {
+            label: "Parsial Terbayar",
+            bg: "bg-[#DCE8F9]",
+            text: "text-[#1F5F8B]",
+          }
+        : {
+            label: "Belum Dibayar",
+            bg: "bg-[#FFE4C4]",
+            text: "text-[#A8510B]",
+          };
 
   const tableRows: TableRowView[] = useShowcaseExact
     ? SHOWCASE_ROWS
@@ -575,15 +646,31 @@ export function SplitBillPanel({
   const isBalanced =
     totalBpjsSum + totalInsurerSum + totalPatientSum === totalBillSum;
 
+  const bpjsApprovedLive = useShowcaseExact
+    ? 37_500_000
+    : bpjsClaim?.status === "APPROVED"
+      ? bpjsClaim.approved_amount
+      : 0;
+
   const insurerApprovedPreview = useShowcaseExact
     ? 70_000_000
-    : insurerClaim && insurerClaim.approved_amount > 0
+    : insurerClaim?.status === "APPROVED"
       ? insurerClaim.approved_amount
-      : displayResult.insurer_estimated;
+      : 0;
 
   const patientAfterReview = useShowcaseExact
     ? 17_500_000
-    : Math.max(0, totalBillSum - totalBpjsSum - insurerApprovedPreview);
+    : displayResult.patient_final_excess ??
+      Math.max(
+        0,
+        totalBillSum -
+          (bpjsClaim?.status === "APPROVED"
+            ? bpjsApprovedLive
+            : totalBpjsSum) -
+          (insurerClaim?.status === "APPROVED"
+            ? insurerApprovedPreview
+            : totalInsurerSum)
+      );
 
   return (
     <div className="space-y-[16px]">
@@ -1126,12 +1213,14 @@ export function SplitBillPanel({
                 <span className="text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#0B3A5B]">
                   PENJAMIN PRIMER
                 </span>
-                <span className="inline-flex items-center gap-[4px] rounded-full bg-[#D6F2E4] px-[8px] py-[2.5px] text-[9.5px] font-bold text-[#12805F]">
+                <span
+                  className={`inline-flex items-center gap-[4px] rounded-full px-[8px] py-[2.5px] text-[9.5px] font-bold ${bpjsBadge.bg} ${bpjsBadge.text}`}
+                >
                   <CheckCircle2
-                    className="h-[10px] w-[10px] text-[#12805F]"
+                    className="h-[10px] w-[10px]"
                     strokeWidth={2.3}
                   />
-                  Disetujui Penuh
+                  {bpjsBadge.label}
                 </span>
               </div>
 
@@ -1152,13 +1241,7 @@ export function SplitBillPanel({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[#5B6B7B]">Disetujui Penjamin:</span>
                   <span className="font-extrabold text-[#0B3A5B]">
-                    {formatRp(
-                      useShowcaseExact
-                        ? 37_500_000
-                        : bpjsClaim && bpjsClaim.approved_amount > 0
-                          ? bpjsClaim.approved_amount
-                          : totalBpjsSum
-                    )}
+                    {formatRp(bpjsApprovedLive)}
                   </span>
                 </div>
               </div>
@@ -1169,7 +1252,9 @@ export function SplitBillPanel({
                 Status Pembayaran:
               </span>
               <span className="text-right font-bold leading-[1.25] text-[#0B3A5B]">
-                Menunggu Jadwal Transfer RS
+                {bpjsClaim?.status === "APPROVED" || useShowcaseExact
+                  ? "Menunggu Jadwal Transfer RS"
+                  : "Menunggu Persetujuan BPJS"}
               </span>
             </div>
           </div>
@@ -1181,12 +1266,14 @@ export function SplitBillPanel({
                 <span className="text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#B91C4F]">
                   PENJAMIN SEKUNDER
                 </span>
-                <span className="inline-flex items-center gap-[4px] rounded-full bg-[#FFE4C4] px-[8px] py-[2.5px] text-[9.5px] font-bold text-[#A8510B]">
+                <span
+                  className={`inline-flex items-center gap-[4px] rounded-full px-[8px] py-[2.5px] text-[9.5px] font-bold ${insurerBadge.bg} ${insurerBadge.text}`}
+                >
                   <Hourglass
-                    className="h-[10px] w-[10px] text-[#A8510B]"
+                    className="h-[10px] w-[10px]"
                     strokeWidth={2.3}
                   />
-                  Sedang Ditinjau
+                  {insurerBadge.label}
                 </span>
               </div>
 
@@ -1218,7 +1305,11 @@ export function SplitBillPanel({
                 Status Pembayaran:
               </span>
               <span className="text-right font-bold leading-[1.25] text-[#0B3A5B]">
-                Belum Dicatat (Koreksi Kamar)
+                {insurerClaim?.status === "APPROVED"
+                  ? "Siap Dicatat Pembayaran"
+                  : useShowcaseExact
+                    ? "Belum Dicatat (Koreksi Kamar)"
+                    : "Menunggu Adjudikasi Asuransi"}
               </span>
             </div>
           </div>
@@ -1230,12 +1321,11 @@ export function SplitBillPanel({
                 <span className="text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#C2570C]">
                   TANGGUNGAN PRIBADI
                 </span>
-                <span className="inline-flex items-center gap-[4px] rounded-full bg-[#DCE8F9] px-[8px] py-[2.5px] text-[9.5px] font-bold text-[#1F5F8B]">
-                  <Wallet
-                    className="h-[10px] w-[10px] text-[#1F5F8B]"
-                    strokeWidth={2.2}
-                  />
-                  Parsial Terbayar
+                <span
+                  className={`inline-flex items-center gap-[4px] rounded-full px-[8px] py-[2.5px] text-[9.5px] font-bold ${patientPaymentBadge.bg} ${patientPaymentBadge.text}`}
+                >
+                  <Wallet className="h-[10px] w-[10px]" strokeWidth={2.2} />
+                  {patientPaymentBadge.label}
                 </span>
               </div>
 

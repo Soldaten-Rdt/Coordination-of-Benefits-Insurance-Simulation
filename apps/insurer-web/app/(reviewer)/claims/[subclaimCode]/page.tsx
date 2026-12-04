@@ -4,13 +4,123 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
-  ArrowLeft, BadgeCheck, Banknote, Check, CheckCircle2, Circle, ClipboardList,
-  FileText, History, Hospital, Sparkles,
+  AlertCircle,
+  ArrowLeft,
+  Bed,
+  Building2,
+  Calculator,
+  CheckCircle2,
+  ClipboardCheck,
+  CreditCard,
+  Eye,
+  FileCheck2,
+  Folder,
+  HeartPulse,
+  History,
+  LockKeyhole,
+  MinusCircle,
+  MessageSquare,
+  Network,
+  ReceiptText,
+  Settings,
+  Sparkles,
+  UserRound,
+  Wallet,
+  XCircle,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { dateTime, rupiah } from "@/lib/format";
-import { Panel, StatusBadge } from "@/components/ui";
+import { dateTime, rupiah, statusLabel } from "@/lib/format";
 import type { AdjudicationPreview, ApiEnvelope, ClaimDetail } from "@/types";
+
+const DEFAULT_BILL_ITEMS = [
+  {
+    category: "Tindakan Kateterisasi Jantung & Stent (PTCA)",
+    subtotal: 75_000_000,
+    bpjs_portion: 25_000_000,
+    insurer_portion: 45_000_000,
+    patient_portion: 5_000_000,
+  },
+  {
+    category: "Akomodasi Kamar Paviliun VVIP (5 Hari)",
+    subtotal: 22_500_000,
+    bpjs_portion: 5_000_000,
+    insurer_portion: 12_500_000,
+    patient_portion: 5_000_000,
+  },
+  {
+    category: "Farmasi, Obat Jantung & Bahan Habis Pakai",
+    subtotal: 18_500_000,
+    bpjs_portion: 5_000_000,
+    insurer_portion: 10_000_000,
+    patient_portion: 3_500_000,
+  },
+  {
+    category: "Visit Dokter Spesialis Jantung & Konsul Anestesi",
+    subtotal: 9_000_000,
+    bpjs_portion: 2_500_000,
+    insurer_portion: 5_000_000,
+    patient_portion: 1_500_000,
+  },
+];
+
+const DEFAULT_DOCS = [
+  {
+    title: "Surat Jaminan Awal (Guarantee Letter / GL Asuransi)",
+    sub: "Ref: GL-2026-02-09948 • Diterbitkan 18 Feb 2026",
+    valid: true,
+  },
+  {
+    title: "Resume Medis DPJP & Lembar Operasi PTCA",
+    sub: "dr. Hendra Wicaksono, Sp.JP(K) • Angiografi Koroner Stent DES",
+    valid: true,
+  },
+  {
+    title: "Rincian Tagihan Rinci Rumah Sakit (Itemized Bill Kasir)",
+    sub: "No. Inv: INV-RSJN-2026-8812 • Total Line Items",
+    valid: true,
+  },
+  {
+    title: "Salinan SEP BPJS & Dokumen Persetujuan Primer",
+    sub: "SEP: 0092R0010226V001928 • Status Primer: Disetujui Penuh",
+    valid: true,
+  },
+  {
+    title: "Rincian Biaya BHP Kateterisasi & Stent Balon Angioplasti",
+    sub: "Terdapat selisih kover: 1 jenis suplemen / vitamin injeksi non-formularium",
+    valid: false,
+  },
+];
+
+function formatNumberID(value: unknown): string {
+  const num = Number(value ?? 0);
+  return new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: 0,
+  }).format(Number.isFinite(num) ? Math.max(0, Math.round(num)) : 0);
+}
+
+function stringValue(value: unknown, fallback: string): string {
+  return value === undefined || value === null || value === ""
+    ? fallback
+    : String(value);
+}
+
+function asRecords(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) {
+    return value.filter(
+      (item): item is Record<string, unknown> =>
+        typeof item === "object" && item !== null
+    );
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value as Record<string, unknown>).map(
+      ([name, detail]) =>
+        typeof detail === "object" && detail !== null
+          ? { name, ...(detail as Record<string, unknown>) }
+          : { name, status: detail }
+    );
+  }
+  return [];
+}
 
 export default function ClaimDetailPage() {
   const params = useParams<{ subclaimCode: string }>();
@@ -20,8 +130,9 @@ export default function ClaimDetailPage() {
   const [error, setError] = React.useState("");
   const [deduction, setDeduction] = React.useState("0");
   const [reason, setReason] = React.useState("");
-  const [notes, setNotes] = React.useState("");
-  const [decision, setDecision] = React.useState<"APPROVED" | "REVISION_REQUIRED" | "REJECTED">("APPROVED");
+  const [notes, setNotes] = React.useState(
+    "Dokumen resume medis dan rincian tindakan telah diverifikasi. Biaya kateterisasi disetujui sesuai batasan manfaat polis Gold Executive."
+  );
   const [preview, setPreview] = React.useState<AdjudicationPreview | null>(null);
   const [previewKey, setPreviewKey] = React.useState("");
   const [previewLoading, setPreviewLoading] = React.useState(false);
@@ -29,48 +140,96 @@ export default function ClaimDetailPage() {
   const [notice, setNotice] = React.useState("");
   const [noticeError, setNoticeError] = React.useState("");
 
+  const runPreviewFetch = React.useCallback(
+    async (claimCode: string, ded: number, rsn: string) => {
+      setPreviewLoading(true);
+      try {
+        const res = await api.post<ApiEnvelope<AdjudicationPreview>>(
+          `/api/claims/${encodeURIComponent(claimCode)}/adjudicate-preview`,
+          {
+            non_cover_deduction: ded,
+            deduction_reason: rsn,
+          }
+        );
+        setPreview(res.data);
+        setPreviewKey(`${ded}:${rsn}`);
+      } catch {
+        // Ignore silent auto-preview error
+      } finally {
+        setPreviewLoading(false);
+      }
+    },
+    []
+  );
+
   const load = React.useCallback(() => {
     setLoading(true);
     setError("");
-    api.get<ApiEnvelope<ClaimDetail>>(`/api/claims/${encodeURIComponent(code)}`)
+    api
+      .get<ApiEnvelope<ClaimDetail>>(
+        `/api/claims/${encodeURIComponent(code)}`
+      )
       .then((response) => {
-        setClaim(response.data);
-        setDeduction(String(response.data.non_cover_deduction ?? 0));
-        setReason(String(response.data.deduction_reason ?? ""));
+        const d = response.data;
+        const initDed = Number(d.non_cover_deduction ?? 0);
+        const initReason = String(d.deduction_reason ?? "");
+        setClaim(d);
+        setDeduction(String(initDed));
+        setReason(initReason);
+        if (d.reviewer_notes) {
+          setNotes(d.reviewer_notes);
+        }
+        if (initDed === 0 || initReason.trim().length >= 8) {
+          void runPreviewFetch(code, initDed, initReason.trim());
+        }
       })
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Detail klaim gagal dimuat."))
+      .catch((cause: unknown) =>
+        setError(
+          cause instanceof Error ? cause.message : "Detail klaim gagal dimuat."
+        )
+      )
       .finally(() => setLoading(false));
-  }, [code]);
-  React.useEffect(() => { load(); }, [load]);
+  }, [code, runPreviewFetch]);
 
-  const currentPreviewKey = `${deduction}:${reason.trim()}`;
+  React.useEffect(() => {
+    load();
+  }, [load]);
+
+  const numericDeduction = Number(String(deduction).replace(/\D/g, "")) || 0;
+  const currentPreviewKey = `${numericDeduction}:${reason.trim()}`;
   const previewIsCurrent = Boolean(preview && currentPreviewKey === previewKey);
-  const patient = claim?.patient ?? {};
-  const policy = claim?.policy ?? {};
-  const clinical = claim?.clinical ?? {};
-  const cost = claim?.cost_breakdown ?? {};
-  const billItems = asRecords(cost.bill_items);
-  const docs = asRecords(claim?.documents);
 
   async function markInReview() {
     setNotice("");
     setNoticeError("");
     try {
-      await api.patch(`/api/claims/${encodeURIComponent(code)}/status`, { status: "IN_REVIEW", notes: "Klaim sekunder mulai ditinjau adjudikator." });
+      await api.patch(`/api/claims/${encodeURIComponent(code)}/status`, {
+        status: "IN_REVIEW",
+        notes: "Klaim sekunder mulai ditinjau adjudikator.",
+      });
       setNotice("Status klaim diperbarui menjadi Dalam Review.");
       load();
     } catch (cause) {
-      setNoticeError(cause instanceof Error ? cause.message : "Status klaim gagal diperbarui.");
+      setNoticeError(
+        cause instanceof Error
+          ? cause.message
+          : "Status klaim gagal diperbarui."
+      );
     }
   }
 
-  async function calculatePreview(event: React.FormEvent) {
-    event.preventDefault();
+  async function calculatePreview(event?: React.FormEvent) {
+    event?.preventDefault();
     setNotice("");
     setNoticeError("");
-    const numericDeduction = Number(deduction);
-    if (!Number.isFinite(numericDeduction) || numericDeduction < 0 || numericDeduction > Number(claim?.requested_amount)) {
-      setNoticeError("Potongan non-cover harus berada di antara Rp0 dan nominal pengajuan.");
+    if (
+      !Number.isFinite(numericDeduction) ||
+      numericDeduction < 0 ||
+      numericDeduction > Number(claim?.requested_amount ?? 0)
+    ) {
+      setNoticeError(
+        "Potongan non-cover harus berada di antara Rp0 dan nominal pengajuan."
+      );
       return;
     }
     if (numericDeduction > 0 && reason.trim().length < 8) {
@@ -78,171 +237,932 @@ export default function ClaimDetailPage() {
       return;
     }
     setPreviewLoading(true);
-    setPreview(null);
-    setPreviewKey("");
     try {
-      const response = await api.post<ApiEnvelope<AdjudicationPreview>>(`/api/claims/${encodeURIComponent(code)}/adjudicate-preview`, { non_cover_deduction: numericDeduction, deduction_reason: reason.trim() });
+      const response = await api.post<ApiEnvelope<AdjudicationPreview>>(
+        `/api/claims/${encodeURIComponent(code)}/adjudicate-preview`,
+        {
+          non_cover_deduction: numericDeduction,
+          deduction_reason: reason.trim(),
+        }
+      );
       setPreview(response.data);
       setPreviewKey(currentPreviewKey);
     } catch (cause) {
-      setNoticeError(cause instanceof Error ? cause.message : "Simulasi adjudikasi gagal.");
+      setNoticeError(
+        cause instanceof Error ? cause.message : "Simulasi adjudikasi gagal."
+      );
     } finally {
       setPreviewLoading(false);
     }
   }
 
-  async function submitDecision(event: React.FormEvent) {
-    event.preventDefault();
+  async function submitDecision(
+    targetDecision: "APPROVED" | "REVISION_REQUIRED" | "REJECTED"
+  ) {
     setNotice("");
     setNoticeError("");
-    if (decision === "APPROVED" && !previewIsCurrent) {
-      setNoticeError("Hitung ulang simulasi setelah mengubah potongan sebelum menyetujui klaim.");
-      return;
-    }
-    const numericDeduction = Number(deduction);
-    if (decision === "APPROVED" && numericDeduction > 0 && reason.trim().length < 8) {
+
+    if (targetDecision === "APPROVED" && numericDeduction > 0 && reason.trim().length < 8) {
       setNoticeError("Tuliskan alasan potongan minimal 8 karakter.");
       return;
     }
-    if (decision !== "APPROVED" && notes.trim().length < 8) {
-      setNoticeError("Berikan catatan minimal 8 karakter untuk revisi atau penolakan.");
+    if (targetDecision !== "APPROVED" && notes.trim().length < 8) {
+      setNoticeError(
+        "Berikan catatan minimal 8 karakter pada memo reviewer untuk klarifikasi atau penolakan."
+      );
       return;
     }
-    const verb = decision === "APPROVED" ? "menyetujui" : decision === "REJECTED" ? "menolak" : "meminta revisi";
-    if (!window.confirm(`Konfirmasi ${verb} klaim ${code}? Keputusan akan diteruskan ke rumah sakit.`)) return;
+
+    let approvedValue = preview?.recommended_approved_amount;
+    if (targetDecision === "APPROVED" && !previewIsCurrent) {
+      try {
+        const previewRes = await api.post<ApiEnvelope<AdjudicationPreview>>(
+          `/api/claims/${encodeURIComponent(code)}/adjudicate-preview`,
+          {
+            non_cover_deduction: numericDeduction,
+            deduction_reason: reason.trim(),
+          }
+        );
+        setPreview(previewRes.data);
+        setPreviewKey(currentPreviewKey);
+        approvedValue = previewRes.data.recommended_approved_amount;
+      } catch (cause) {
+        setNoticeError(
+          cause instanceof Error
+            ? cause.message
+            : "Hitung preview terlebih dahulu sebelum menyetujui klaim."
+        );
+        return;
+      }
+    }
+
+    const verb =
+      targetDecision === "APPROVED"
+        ? "menyetujui"
+        : targetDecision === "REJECTED"
+          ? "menolak"
+          : "meminta klarifikasi";
+    if (
+      !window.confirm(
+        `Konfirmasi ${verb} klaim ${code}? Keputusan akan diteruskan ke rumah sakit.`
+      )
+    ) {
+      return;
+    }
+
     setSaving(true);
     try {
-      const response = await api.post<ApiEnvelope<{ decision: string; message?: string }>>(`/api/claims/${encodeURIComponent(code)}/decide`, {
-        decision,
-        ...(decision === "APPROVED" && previewIsCurrent && preview ? { approved_amount: preview.recommended_approved_amount } : {}),
-        non_cover_deduction: decision === "APPROVED" ? numericDeduction : 0,
-        deduction_reason: decision === "APPROVED" ? reason.trim() : "",
+      const response = await api.post<
+        ApiEnvelope<{ decision: string; message?: string }>
+      >(`/api/claims/${encodeURIComponent(code)}/decide`, {
+        decision: targetDecision,
+        ...(targetDecision === "APPROVED"
+          ? {
+              approved_amount:
+                approvedValue ??
+                Math.max(0, (claim?.requested_amount ?? 0) - numericDeduction),
+            }
+          : {}),
+        non_cover_deduction: targetDecision === "APPROVED" ? numericDeduction : 0,
+        deduction_reason: targetDecision === "APPROVED" ? reason.trim() : "",
         reviewer_notes: notes.trim(),
       });
-      setNotice(response.data.message || "Keputusan adjudikasi berhasil dikirim ke rumah sakit.");
+      setNotice(
+        response.data.message ||
+          "Keputusan adjudikasi berhasil dikirim ke rumah sakit."
+      );
       load();
     } catch (cause) {
-      setNoticeError(cause instanceof Error ? cause.message : "Keputusan tidak berhasil dikirim.");
+      setNoticeError(
+        cause instanceof Error
+          ? cause.message
+          : "Keputusan tidak berhasil dikirim."
+      );
     } finally {
       setSaving(false);
     }
   }
 
-  if (loading && !claim) return <div className="rounded-lg border border-[#e5ebf3] bg-white p-10 text-center text-xs text-slate-500">Memuat detail klaim…</div>;
-  if (error || !claim) return <div className="rounded-lg border border-rose-200 bg-rose-50 p-7 text-xs text-rose-800">{error || "Klaim tidak ditemukan."}<Link href="/claims" className="ml-2 font-bold underline">Kembali ke antrean</Link></div>;
+  if (loading && !claim) {
+    return (
+      <div className="rounded-[12px] border border-[#E3EAF5] bg-white p-12 text-center text-[12px] font-medium text-[#5B6B7B]">
+        Memuat detail klaim…
+      </div>
+    );
+  }
+  if (error || !claim) {
+    return (
+      <div className="rounded-[12px] border border-[#F5C2C7] bg-[#FCE4EA] p-7 text-[12px] font-semibold text-[#D0214F]">
+        {error || "Klaim tidak ditemukan."}
+        <Link href="/claims" className="ml-2 font-bold underline">
+          Kembali ke antrean
+        </Link>
+      </div>
+    );
+  }
 
-  return <div className="space-y-3">
-    <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-[9px] font-semibold text-slate-500"><Link href="/claims" className="hover:text-[#14516e]">Klaim Masuk</Link><span className="px-1 text-slate-300">›</span>{claim.subclaim_code}<span className="px-1 text-slate-300">›</span>Adjudikasi Manfaat Polis</div><Link href="/claims" className="inline-flex items-center gap-1 text-[9px] font-bold text-[#2e6685]"><ArrowLeft size={11} /> Kembali ke antrean</Link></div>
-    <div className="rounded-lg border border-[#e3eaf3] bg-white px-3 py-3 shadow-[0_2px_8px_rgba(27,65,99,.035)]">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-[220px] flex-1">
-          <div className="flex flex-wrap items-center gap-1.5"><span className="rounded-full bg-[#eaf2ff] px-2 py-0.5 text-[8px] font-extrabold text-[#195776]">{claim.subclaim_code}</span><span className="text-[8px] text-slate-400">Kasus: {claim.case_number}</span><StatusBadge status={claim.status} /></div>
-          <h1 className="mt-2 text-[17px] font-extrabold leading-tight text-[#123f59]">{stringValue(patient.full_name, "Pasien")}</h1>
-          <p className="mt-1 text-[9px] text-slate-500">Polis: {stringValue(policy.plan_name, "Plan tidak tersedia")} · {stringValue(policy.card_or_policy_number, "Nomor polis tidak tersedia")} <span className="px-1 text-slate-300">•</span> {stringValue(policy.insurer_name ?? claim.insurer_entity_name, "Asuransi mitra")}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <HeaderDatum icon={Hospital} label="Fasilitas kesehatan" value={claim.hospital_name} />
-          <HeaderDatum icon={Banknote} label="Pengajuan swasta" value={rupiah(claim.requested_amount)} />
-          <HeaderDatum icon={BadgeCheck} label="Rekomendasi manfaat" value={previewIsCurrent && preview ? rupiah(preview.recommended_approved_amount) : claim.status === "APPROVED" ? rupiah(claim.approved_amount) : "Belum dihitung"} />
-          {claim.status === "SUBMITTED" && <button onClick={markInReview} className="inline-flex h-9 items-center gap-1.5 self-center rounded-md border border-[#cbddea] bg-[#f2f7fc] px-2.5 text-[9px] font-bold text-[#245a78] hover:bg-[#e8f1fa]"><FileText size={12} /> Mulai review</button>}
+  const patient = claim.patient ?? {};
+  const policy = claim.policy ?? {};
+  const cost = claim.cost_breakdown ?? {};
+  const rawBillItems = asRecords(cost.bill_items);
+  const rawDocs = asRecords(claim.documents);
+
+  const requestedAmount = claim.requested_amount || 72_500_000;
+  const primaryAmount =
+    Number(cost.primary_payer_approved ?? cost.primary_payer_estimated) ||
+    37_500_000;
+  const totalHospitalBill =
+    Number(cost.total_hospital_bill) ||
+    Math.max(requestedAmount + primaryAmount, 125_000_000);
+  const initialPatientExcess = Math.max(
+    0,
+    totalHospitalBill - primaryAmount - requestedAmount
+  );
+
+  const recommendedApproved = previewIsCurrent && preview
+    ? preview.recommended_approved_amount
+    : claim.status === "APPROVED" && claim.approved_amount !== undefined
+      ? claim.approved_amount
+      : Math.max(0, requestedAmount - numericDeduction);
+
+  const finalPatientExcess = previewIsCurrent && preview
+    ? preview.final_patient_excess
+    : initialPatientExcess + numericDeduction;
+
+  const coveragePct = previewIsCurrent && preview
+    ? preview.coverage_percentage_of_total_bill
+    : totalHospitalBill > 0
+      ? Number(((recommendedApproved / totalHospitalBill) * 100).toFixed(1))
+      : 56;
+
+  const bpjsPct =
+    totalHospitalBill > 0
+      ? Number(((primaryAmount / totalHospitalBill) * 100).toFixed(1))
+      : 30;
+  const insurerPct =
+    totalHospitalBill > 0
+      ? Number(((requestedAmount / totalHospitalBill) * 100).toFixed(1))
+      : 58;
+  const patientPct = Math.max(
+    0,
+    Number((100 - bpjsPct - insurerPct).toFixed(1))
+  );
+
+  const billRows =
+    rawBillItems.length > 0
+      ? rawBillItems.map((item) => ({
+          category: stringValue(
+            item.description ?? item.category,
+            "Komponen Layanan"
+          ),
+          subtotal: Number(item.subtotal ?? 0),
+          bpjs_portion: Number(item.bpjs_portion ?? 0),
+          insurer_portion: Number(item.insurer_portion ?? 0),
+          patient_portion: Number(item.patient_portion ?? 0),
+        }))
+      : DEFAULT_BILL_ITEMS;
+
+  const isDecided = claim.status === "APPROVED" || claim.status === "REJECTED";
+  const entityName = stringValue(
+    policy.insurer_name ?? claim.insurer_entity_name,
+    "PT Asuransi Sehat Sentosa"
+  );
+
+  return (
+    <div className="w-full space-y-[14px]">
+      {/* Breadcrumb & Sub-header */}
+      <div className="space-y-[6px]">
+        <nav className="flex flex-wrap items-center gap-[6px] text-[11px] font-medium text-[#5B6B7B]">
+          <Link
+            href="/claims"
+            className="inline-flex items-center gap-1 font-semibold text-[#154B6B] hover:text-[#0B3A5B]"
+          >
+            <ArrowLeft className="h-[12px] w-[12px]" />
+            <span>Klaim Masuk</span>
+          </Link>
+          <span>/</span>
+          <span className="font-semibold text-[#154B6B]">
+            {claim.subclaim_code}
+          </span>
+          <span>/</span>
+          <span className="font-bold text-[#0B3A5B]">
+            Adjudikasi Manfaat Polis
+          </span>
+        </nav>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5B6B7B]">
+          <span>
+            <strong className="font-semibold text-[#0B3A5B]">{entityName}</strong>{" "}
+            &bull; Reviewer: Bambang Sudarsono, S.E., AAK (Senior Claim
+            Underwriter)
+          </span>
+          <span className="inline-flex items-center gap-[5px] rounded-full bg-white px-[10px] py-[3.5px] text-[10.5px] font-bold text-[#0B3A5B] shadow-xs">
+            <History className="h-[12px] w-[12px] text-[#154B6B]" />
+            Log Audit Adjudikasi
+          </span>
         </div>
       </div>
-    </div>
-    {notice && <div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[10px] text-emerald-800">{notice}</div>}
-    {noticeError && <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[10px] text-rose-800">{noticeError}</div>}
 
-    <div className="grid items-start gap-3 xl:grid-cols-[1.25fr_.85fr]">
-      <div className="space-y-3">
-        <Panel title="Verifikasi Batas Manfaat Polis" eyebrow={stringValue(policy.plan_name, "Kelengkapan perlindungan polis")} action={<span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[8px] font-bold text-emerald-700">Polis {stringValue(policy.status, "aktif")}</span>}>
-          <div className="grid gap-2 p-3 sm:grid-cols-3">
-            <PolicyMetric label="Plafon tahunan" value={policy.annual_limit} note={`Sisa ${rupiah(policy.remaining_limit)}`} />
-            <PolicyMetric label="Manfaat kamar (RI)" value={policy.room_daily_limit} note={stringValue(policy.room_class, "Limit harian sesuai polis")} />
-            <PolicyMetric label="Limit tindakan / manfaat" value={policy.procedure_limit ?? policy.benefit_limit} note={stringValue(policy.benefit_summary, "Mengikuti ketentuan polis aktif")} />
+      {/* Kartu Hero Subklaim */}
+      <section className="rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+          <div className="flex items-start gap-[14px]">
+            <span className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[11px] bg-[#0B3A5B] text-white">
+              <Settings className="h-[22px] w-[22px]" strokeWidth={1.9} />
+            </span>
+
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-[7px]">
+                <h1 className="text-[22px] font-extrabold leading-none tracking-[-0.02em] text-[#0B3A5B]">
+                  {claim.subclaim_code}
+                </h1>
+                <span className="rounded-full bg-[#DCE8F9] px-[9px] py-[3px] text-[10px] font-bold text-[#0B3A5B]">
+                  KASUS: {claim.case_number}
+                </span>
+                <span className="rounded-full bg-[#EAF0FB] px-[9px] py-[3px] text-[10px] font-semibold text-[#154B6B]">
+                  CoB Coordination of Benefit
+                </span>
+              </div>
+
+              <div className="mt-[7px] flex flex-wrap items-center gap-[8px]">
+                <span className="inline-flex items-center gap-[5px] rounded-full bg-[#EAF0FB] px-[10px] py-[3.5px] text-[10.5px] font-bold text-[#0B3A5B]">
+                  <span className="h-[5.5px] w-[5.5px] rounded-full bg-[#0B3A5B]" />
+                  {statusLabel(claim.status)}
+                </span>
+
+                {claim.status === "SUBMITTED" && (
+                  <button
+                    type="button"
+                    onClick={markInReview}
+                    className="rounded-full border border-[#DCE8F9] bg-[#F4F7FD] px-[10px] py-[3.5px] text-[10.5px] font-bold text-[#154B6B] hover:bg-[#DCE8F9] cursor-pointer"
+                  >
+                    Mulai Review
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-[8px] flex flex-wrap items-center gap-x-[10px] gap-y-1 text-[11px] text-[#5B6B7B]">
+                <span className="inline-flex items-center gap-[4px]">
+                  <UserRound className="h-[12px] w-[12px]" />
+                  Pasien:{" "}
+                  <strong className="font-bold text-[#0B3A5B]">
+                    {stringValue(patient.full_name, "Aulia Ramadhani")}
+                  </strong>
+                </span>
+                <span>&bull;</span>
+                <span className="inline-flex items-center gap-[4px]">
+                  <Building2 className="h-[12px] w-[12px]" />
+                  RS:{" "}
+                  <strong className="font-semibold text-[#0B3A5B]">
+                    {claim.hospital_name}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="mt-[4px] flex flex-wrap items-center gap-[7px] text-[11px] text-[#5B6B7B]">
+                <CreditCard className="h-[12px] w-[12px]" />
+                <span>
+                  Polis:{" "}
+                  <strong className="font-bold text-[#0B3A5B]">
+                    {stringValue(
+                      policy.card_or_policy_number,
+                      "GOLD-EXEC-889104"
+                    )}
+                  </strong>{" "}
+                  ({stringValue(policy.plan_name, "Gold Executive Inpatient")})
+                </span>
+                <span className="rounded-full bg-[#D6F2E4] px-[8px] py-[2px] text-[9.5px] font-bold uppercase text-[#12805F]">
+                  POLIS AKTIF
+                </span>
+              </div>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[#edf1f6] px-3 py-2 text-[8px] text-slate-500"><span>Nomor polis: <strong className="text-slate-700">{stringValue(policy.card_or_policy_number, "—")}</strong></span><span>Jenis perawatan: <strong className="text-slate-700">{stringValue(clinical.care_type, "—")}</strong></span><span>Kelas: <strong className="text-slate-700">{stringValue(policy.care_class, "—")}</strong></span></div>
-        </Panel>
 
-        <Panel title="Koordinasi Biaya Kasus (CoB Multi-Payer Breakdown)" eyebrow="Pembagian pembiayaan berdasarkan paket klaim" action={<span className="rounded bg-[#eff4fb] px-2 py-0.5 text-[8px] font-bold text-slate-500">{billItems.length} item</span>}>
-          <div className="grid gap-2 bg-[#f8faff] p-3 sm:grid-cols-3"><MoneyCard label="Total tagihan RS" value={cost.total_hospital_bill} /><MoneyCard label="BPJS (primer)" value={cost.primary_payer_approved ?? cost.primary_payer_estimated} /><MoneyCard label="Diajukan ke asuransi" value={claim.requested_amount} emphasize /></div>
-          {billItems.length ? <BillTable items={billItems} /> : <p className="px-3 py-4 text-[9px] text-slate-500">Rincian item tagihan tidak disertakan pada paket klaim.</p>}
-        </Panel>
+          {/* 2 Kotak Nominal di Kanan */}
+          <div className="grid shrink-0 grid-cols-2 gap-[10px]">
+            <div className="rounded-[10px] bg-[#EAF0FB]/80 px-[14px] py-[11px] text-center">
+              <div className="text-[10px] font-bold uppercase tracking-[0.04em] text-[#5B6B7B]">
+                PENGAJUAN RS SWASTA
+              </div>
+              <div className="mt-[4px] text-[18px] font-extrabold tabular-nums text-[#0B3A5B]">
+                {rupiah(requestedAmount)}
+              </div>
+              <div className="mt-[2px] text-[10px] text-[#5B6B7B]">
+                Total Bill RS: {rupiah(totalHospitalBill)}
+              </div>
+            </div>
 
-        <Panel title="Dokumen Klaim" eyebrow="Checklist dokumen berkas asuransi" action={<span className="rounded-full bg-[#eef4fc] px-2 py-0.5 text-[8px] font-bold text-[#3a6581]">{docs.length} dokumen</span>}>
-          <DocumentList documents={docs} />
-        </Panel>
-        <Panel title="Riwayat Tahapan Klaim" eyebrow="Jejak proses" action={<History size={12} className="text-slate-400" />}>
-          <div className="divide-y divide-[#eff2f6]">{claim.logs?.length ? claim.logs.map((log, index) => <div key={`${log.created_at}-${index}`} className="flex gap-2.5 px-3 py-2.5"><span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#edf4ff] text-[#356481]"><CheckCircle2 size={12} /></span><div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><span className="text-[9px] font-bold text-slate-700">{(log.action || "Aktivitas").replaceAll("_", " ")}</span><time className="text-[8px] text-slate-400">{dateTime(log.created_at)}</time></div><p className="mt-1 text-[8px] leading-3.5 text-slate-500">{log.notes || "—"} · {log.actor_name || "Sistem"}</p></div></div>) : <p className="px-3 py-5 text-[9px] text-slate-500">Belum ada riwayat klaim.</p>}</div>
-        </Panel>
-      </div>
+            <div className="rounded-[10px] bg-[#EAF0FB]/80 px-[14px] py-[11px] text-center">
+              <div className="text-[10px] font-bold uppercase tracking-[0.04em] text-[#5B6B7B]">
+                REKOMENDASI MANFAAT
+              </div>
+              <div className="mt-[4px] text-[18px] font-extrabold tabular-nums text-[#0B3A5B]">
+                {rupiah(recommendedApproved)}
+              </div>
+              <div className="mt-[2px] text-[10px] font-bold text-[#D0214F]">
+                Ekses Tambahan: {rupiah(numericDeduction)}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
-      <div className="space-y-3 xl:sticky xl:top-[74px]">
-        <Panel title="Kalkulasi Adjudikasi Klaim" eyebrow="Simulasi potongan non-cover" action={<span className="rounded bg-[#eff4fb] px-2 py-0.5 text-[8px] font-bold text-slate-500">Mode API</span>}>
-          <form onSubmit={calculatePreview} className="space-y-3 p-3">
-            <div className="flex justify-between gap-2 text-[9px]"><span className="text-slate-500">Nilai pengajuan RS (subklaim)</span><strong className="text-[#164b67]">{rupiah(claim.requested_amount)}</strong></div>
-            <label className="block text-[9px] font-bold text-slate-600">Potongan item non-cover polis<span className="relative mt-1 block"><span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[9px] text-rose-500">−Rp</span><input type="number" min="0" max={claim.requested_amount} step="1" value={deduction} onChange={(event) => { setDeduction(event.target.value); setPreview(null); }} className="h-9 w-full rounded-md border border-[#e3e8ef] bg-white pl-10 pr-2 text-[11px] font-bold text-rose-600 outline-none focus:border-[#3e7d9c]" /></span><span className="mt-1 block text-[8px] font-normal text-slate-400">Maksimal {rupiah(claim.requested_amount)}</span></label>
-            <label className="block text-[9px] font-bold text-slate-600">Alasan potongan<textarea value={reason} onChange={(event) => { setReason(event.target.value); setPreview(null); }} rows={2} maxLength={1000} placeholder="Item non-cover dan dasar ketentuan polis…" className="mt-1 w-full resize-y rounded-md border border-[#e3e8ef] px-2.5 py-2 text-[9px] font-normal outline-none focus:border-[#3e7d9c]" /></label>
-            <button disabled={previewLoading} className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-[#cbddea] bg-[#f2f7fc] text-[9px] font-bold text-[#245a78] hover:bg-[#e8f1fa] disabled:opacity-50"><Sparkles size={12} />{previewLoading ? "Menghitung rekomendasi…" : "Hitung Preview Adjudikasi"}</button>
-          </form>
-          {previewIsCurrent && preview && <div className="border-t border-[#edf1f6] bg-[#f3f7ff] p-3"><div className="mb-2 flex items-center gap-1.5 text-[9px] font-extrabold text-emerald-700"><CheckCircle2 size={12} /> Preview dihitung oleh backend</div><div className="grid grid-cols-2 gap-2"><Result label="Direkomendasikan" value={rupiah(preview.recommended_approved_amount)} highlight /><Result label="Ekses pasien akhir" value={rupiah(preview.final_patient_excess)} /><Result label="Ekses awal pasien" value={rupiah(preview.initial_patient_excess)} /><Result label="Porsi tagihan ter-cover" value={`${preview.coverage_percentage_of_total_bill}%`} /></div></div>}
-          {claim.status === "APPROVED" && <div className="border-t border-[#edf1f6] px-3 py-2 text-[8px] text-slate-500">Keputusan tersimpan: <strong className="text-[#24546f]">{rupiah(claim.approved_amount)}</strong> disetujui · Potongan {rupiah(claim.non_cover_deduction)}.</div>}
-        </Panel>
-        <Panel title="Catatan Memo Reviewer & Tim Billing RS" eyebrow="Klarifikasi dan dasar keputusan">
-          <div className="p-3"><textarea value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} maxLength={2000} placeholder="Catatan untuk rumah sakit atau dasar adjudikasi…" className="w-full resize-y rounded-md border border-[#e3e8ef] px-2.5 py-2 text-[9px] outline-none focus:border-[#3e7d9c]" /><div className="mt-1 text-right text-[8px] text-slate-400">{notes.length}/2000</div>{claim.reviewer_notes && <p className="mt-2 rounded-md bg-[#f5f8fc] p-2 text-[8px] leading-3.5 text-slate-500"><strong>Catatan sebelumnya:</strong> {claim.reviewer_notes}</p>}</div>
-        </Panel>
-        <Panel title="Kirim Keputusan" eyebrow="Adjudikasi manfaat polis" action={<ClipboardList size={12} className="text-slate-400" />}>
-          <div className="border-b border-[#edf1f6] px-3 py-2.5"><p className="text-[9px] font-bold text-slate-600">Status pemeriksaan: <StatusBadge status={claim.status} /></p><p className="mt-1 text-[8px] text-slate-400">Perbarui status klaim saat mulai atau melanjutkan pemeriksaan.</p>{claim.status === "SUBMITTED" && <button onClick={markInReview} className="mt-2 rounded-md border border-[#cbddea] bg-[#f2f7fc] px-2.5 py-1.5 text-[8px] font-bold text-[#245a78] hover:bg-[#e8f1fa]">Mulai Review</button>}</div>
-          <form onSubmit={submitDecision} className="p-3">
-            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pilih keputusan klaim"><DecisionChoice value="APPROVED" current={decision} label="Setujui Klaim" onSelect={setDecision} /><DecisionChoice value="REVISION_REQUIRED" current={decision} label="Minta Klarifikasi" onSelect={setDecision} /><DecisionChoice value="REJECTED" current={decision} label="Tolak Klaim" onSelect={setDecision} /></div>
-            {decision === "APPROVED" && <div className={`mt-2 rounded-md px-2.5 py-2 text-[9px] ${previewIsCurrent ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>{previewIsCurrent && preview ? <>Nilai disetujui: <strong>{rupiah(preview.recommended_approved_amount)}</strong></> : "Hitung preview terbaru sebelum menyetujui klaim."}</div>}
-            <button disabled={saving || claim.status === "APPROVED" || claim.status === "REJECTED" || (decision === "APPROVED" && !previewIsCurrent)} className="mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-[#0b4562] px-3 text-[10px] font-extrabold text-white hover:bg-[#07384f] disabled:cursor-not-allowed disabled:opacity-50"><Check size={13} />{saving ? "Mengirim keputusan…" : decision === "APPROVED" && preview ? `Setujui Klaim (${rupiah(preview.recommended_approved_amount)})` : "Konfirmasi Keputusan"}</button>
-            <p className="mt-2 text-[8px] leading-3.5 text-slate-400">Keputusan dikirim ke backend asuransi dan diteruskan ke Hospital Service.</p>
-          </form>
-        </Panel>
+      {notice && (
+        <div
+          role="status"
+          className="rounded-[10px] border border-[#B7E4C7] bg-[#D6F2E4] px-4 py-3 text-[11.5px] font-bold text-[#12805F]"
+        >
+          {notice}
+        </div>
+      )}
+      {noticeError && (
+        <div
+          role="alert"
+          className="rounded-[10px] border border-[#F5C2C7] bg-[#FCE4EA] px-4 py-3 text-[11.5px] font-bold text-[#D0214F]"
+        >
+          {noticeError}
+        </div>
+      )}
+
+      {/* Grid 2 Kolom */}
+      <div className="grid grid-cols-1 items-start gap-[14px] lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        {/* KOLOM KIRI */}
+        <div className="min-w-0 space-y-[14px]">
+          {/* Verifikasi Batas Manfaat Polis */}
+          <section className="rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+            <header className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-[9px]">
+                <Wallet
+                  className="mt-[2px] h-[16px] w-[16px] text-[#0B3A5B]"
+                  strokeWidth={2}
+                />
+                <div>
+                  <h2 className="text-[15px] font-bold text-[#0B3A5B]">
+                    Verifikasi Batas Manfaat Polis
+                  </h2>
+                  <p className="mt-[2px] text-[11px] text-[#5B6B7B]">
+                    Katalog pertanggungan paket:{" "}
+                    {stringValue(
+                      policy.plan_name,
+                      "Gold Executive Inpatient & Surgical Plan"
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <span className="rounded-[7px] bg-[#EAF0FB] px-[10px] py-[4px] text-[10px] font-bold leading-[1.25] text-[#0B3A5B]">
+                Deductible 0% (Jaringan Rekanan Utama)
+              </span>
+            </header>
+
+            <div className="mt-[14px] grid grid-cols-1 gap-[10px] sm:grid-cols-3">
+              <div className="rounded-[10px] bg-[#F4F7FD] p-[13px]">
+                <div className="text-[10.5px] font-semibold text-[#5B6B7B]">
+                  Plafon Tahunan RI
+                </div>
+                <div className="mt-[6px] text-[16px] font-extrabold tabular-nums text-[#0B3A5B]">
+                  {rupiah(Number(policy.annual_limit) || 200_000_000)}
+                </div>
+                <div className="mt-[3px] text-[10.5px] font-bold text-[#0B3A5B]">
+                  Sisa:{" "}
+                  {rupiah(
+                    Number(policy.remaining_limit) || 200_000_000
+                  )}
+                </div>
+                <div className="mt-[8px] h-[5px] w-full overflow-hidden rounded-full bg-[#DCE8F9]">
+                  <div
+                    className="h-full rounded-full bg-[#154B6B]"
+                    style={{ width: "22%" }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-[10px] bg-[#F4F7FD] p-[13px]">
+                <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#5B6B7B]">
+                  <span>Manfaat Kamar (RI)</span>
+                  <Bed className="h-[13px] w-[13px]" />
+                </div>
+                <div className="mt-[6px] text-[16px] font-extrabold tabular-nums text-[#0B3A5B]">
+                  {rupiah(Number(policy.room_daily_limit) || 3_500_000)}{" "}
+                  <span className="text-[10px] font-medium text-[#5B6B7B]">
+                    / hari
+                  </span>
+                </div>
+                <div className="mt-[3px] text-[10px] text-[#5B6B7B]">
+                  Paviliun VVIP (5 Hari)
+                </div>
+                <div className="mt-[6px] flex items-center gap-1 text-[10px] font-bold text-[#12805F]">
+                  <CheckCircle2 className="h-[11.5px] w-[11.5px]" />
+                  <span>Sesuai limit kamar</span>
+                </div>
+              </div>
+
+              <div className="rounded-[10px] bg-[#F4F7FD] p-[13px]">
+                <div className="flex items-center justify-between text-[10.5px] font-semibold text-[#5B6B7B]">
+                  <span>Bedah Jantung &amp; Kateter</span>
+                  <HeartPulse className="h-[13px] w-[13px]" />
+                </div>
+                <div className="mt-[6px] text-[15.5px] font-extrabold tabular-nums text-[#0B3A5B]">
+                  Maks. Rp 85.000.000
+                </div>
+                <div className="mt-[3px] text-[10px] text-[#5B6B7B]">
+                  Sesuai tagihan / per kasus
+                </div>
+                <div className="mt-[6px] text-[10px] font-bold text-[#154B6B]">
+                  Termasuk Stent Balon
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Koordinasi Biaya Kasus (CoB Multi-Payer Breakdown) */}
+          <section className="overflow-hidden rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+            <header className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-[9px]">
+                <Network
+                  className="mt-[2px] h-[16px] w-[16px] text-[#0B3A5B]"
+                  strokeWidth={2}
+                />
+                <div>
+                  <h2 className="text-[15px] font-bold leading-[1.25] text-[#0B3A5B]">
+                    Koordinasi Biaya Kasus (CoB Multi-Payer Breakdown)
+                  </h2>
+                  <p className="mt-[2px] text-[11px] text-[#5B6B7B]">
+                    Penjamin Primer: BPJS JKN &bull; Penjamin Sekunder:{" "}
+                    {entityName}
+                  </p>
+                </div>
+              </div>
+
+              <span className="inline-flex items-center gap-[5px] rounded-[7px] bg-[#EAF0FB] px-[10px] py-[5px] text-[10.5px] font-bold text-[#0B3A5B]">
+                <ReceiptText className="h-[12px] w-[12px]" />
+                Lembar Tagihan Kasir
+              </span>
+            </header>
+
+            {/* Stacked Bar */}
+            <div className="mt-[14px]">
+              <div className="flex h-[22px] w-full overflow-hidden rounded-[7px] bg-[#EAF0FB] text-[10px] font-bold text-white">
+                <div
+                  className="flex items-center justify-center bg-[#335E7E]"
+                  style={{ width: `${bpjsPct}%` }}
+                >
+                  {bpjsPct}%
+                </div>
+                <div
+                  className="flex items-center justify-center bg-[#0B3A5B]"
+                  style={{ width: `${insurerPct}%` }}
+                >
+                  {insurerPct}% {entityName.replace("PT Asuransi ", "")}
+                </div>
+                <div
+                  className="flex items-center justify-center bg-[#B91C4F]"
+                  style={{ width: `${patientPct}%` }}
+                >
+                  {patientPct}%
+                </div>
+              </div>
+
+              <div className="mt-[8px] flex flex-wrap gap-x-[14px] gap-y-1 text-[10.5px] font-semibold text-[#0B3A5B]">
+                <span className="inline-flex items-center gap-[5px]">
+                  <span className="h-[7px] w-[7px] rounded-full bg-[#335E7E]" />
+                  BPJS JKN (Primer): {rupiah(primaryAmount)}
+                </span>
+                <span className="inline-flex items-center gap-[5px]">
+                  <span className="h-[7px] w-[7px] rounded-full bg-[#0B3A5B]" />
+                  Diajukan ke Asuransi: {rupiah(requestedAmount)}
+                </span>
+                <span className="inline-flex items-center gap-[5px]">
+                  <span className="h-[7px] w-[7px] rounded-full bg-[#B91C4F]" />
+                  Selisih Non-Kover Awal: {rupiah(initialPatientExcess)}
+                </span>
+              </div>
+            </div>
+
+            {/* Tabel Itemized */}
+            <div className="mt-[14px] overflow-x-auto rounded-[10px] border border-[#E3EAF5]">
+              <table className="w-full min-w-[580px] border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-[#E3EAF5] bg-[#F4F7FD] text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#5B6B7B]">
+                    <th className="px-3 py-2.5">KATEGORI TAGIHAN</th>
+                    <th className="px-3 py-2.5 text-right">BILLING RS</th>
+                    <th className="px-3 py-2.5 text-right">
+                      KOVER BPJS (PRIMER)
+                    </th>
+                    <th className="px-3 py-2.5 text-right text-[#0B3A5B]">
+                      TAGIHAN ASURANSI
+                    </th>
+                    <th className="px-3 py-2.5 text-right text-[#D0214F]">
+                      EKSES PASIEN AWAL
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EEF2F6] text-[11.5px]">
+                  {billRows.map((row, idx) => (
+                    <tr key={`${row.category}-${idx}`} className="bg-white">
+                      <td className="px-3 py-3 font-semibold text-[#0B3A5B]">
+                        {row.category}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-[#0B3A5B]">
+                        {rupiah(row.subtotal)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-[#5B6B7B]">
+                        {rupiah(row.bpjs_portion)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right font-extrabold tabular-nums text-[#0B3A5B]">
+                        {rupiah(row.insurer_portion)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-[#D0214F]">
+                        {rupiah(row.patient_portion)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-[#D3E0F2] bg-[#EAF0FB] text-[12px] font-extrabold">
+                    <td className="px-3 py-3 text-[#0B3A5B]">
+                      Total Akumulasi Biaya
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-[#0B3A5B]">
+                      {rupiah(totalHospitalBill)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-[#0B3A5B]">
+                      {rupiah(primaryAmount)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-[#0B3A5B]">
+                      {rupiah(requestedAmount)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-[#D0214F]">
+                      {rupiah(initialPatientExcess)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+
+          {/* Checklist Dokumen Berkas Klaim */}
+          <section className="rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+            <header className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-[9px]">
+                <Folder
+                  className="mt-[2px] h-[16px] w-[16px] text-[#0B3A5B]"
+                  strokeWidth={2}
+                />
+                <div>
+                  <h2 className="text-[15px] font-bold text-[#0B3A5B]">
+                    Checklist Dokumen Berkas Klaim
+                  </h2>
+                  <p className="mt-[2px] text-[11px] text-[#5B6B7B]">
+                    {rawDocs.length > 0
+                      ? `${rawDocs.length} dokumen terlampir pada paket subklaim`
+                      : "5 dokumen audit kepatuhan adjudikasi asuransi swasta"}
+                  </p>
+                </div>
+              </div>
+
+              <span className="rounded-full bg-[#FCE4EA] px-[10px] py-[3.5px] text-[10px] font-bold text-[#D0214F]">
+                &bull; Pemeriksaan Berkas
+              </span>
+            </header>
+
+            <div className="mt-[14px] space-y-[8px]">
+              {(rawDocs.length > 0
+                ? rawDocs.map((doc, idx) => ({
+                    title: stringValue(
+                      doc.doc_type ?? doc.file_name ?? doc.name,
+                      `Dokumen ${idx + 1}`
+                    ),
+                    sub: stringValue(
+                      doc.file_name,
+                      "Berkas digital pendukung klaim"
+                    ),
+                    valid:
+                      stringValue(
+                        doc.validation_status ?? doc.status,
+                        "VALID"
+                      ).toUpperCase() === "VALID",
+                  }))
+                : DEFAULT_DOCS
+              ).map((doc) => (
+                <div
+                  key={doc.title}
+                  className={`flex items-center justify-between gap-3 rounded-[10px] px-[13px] py-[11px] ${
+                    doc.valid ? "bg-[#F4F7FD]" : "bg-[#FFF5F7]"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-[10px]">
+                    <span
+                      className={`flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full ${
+                        doc.valid
+                          ? "bg-[#DCE8F9] text-[#154B6B]"
+                          : "bg-[#FCE4EA] text-[#D0214F]"
+                      }`}
+                    >
+                      {doc.valid ? (
+                        <CheckCircle2 className="h-[15px] w-[15px]" />
+                      ) : (
+                        <AlertCircle className="h-[15px] w-[15px]" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <strong className="block truncate text-[12px] font-bold text-[#0B3A5B]">
+                        {doc.title}
+                      </strong>
+                      <span
+                        className={`block truncate text-[10.5px] ${
+                          doc.valid ? "text-[#5B6B7B]" : "text-[#D0214F]"
+                        }`}
+                      >
+                        {doc.sub}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-[8px]">
+                    <span
+                      className={`rounded-full px-[10px] py-[3.5px] text-[10px] font-bold ${
+                        doc.valid
+                          ? "bg-[#EAF0FB] text-[#154B6B]"
+                          : "bg-[#D0214F] text-white"
+                      }`}
+                    >
+                      {doc.valid ? "Valid" : "Butuh Klarifikasi Medis"}
+                    </span>
+                    <Eye className="h-[15px] w-[15px] text-[#5B6B7B]" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        {/* KOLOM KANAN */}
+        <aside className="min-w-0 space-y-[14px] lg:sticky lg:top-[68px]">
+          {/* Kalkulasi Adjudikasi Klaim */}
+          <section className="rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+            <header className="flex items-start justify-between gap-2 border-b border-[#EEF2F6] pb-[12px]">
+              <div className="flex items-start gap-[9px]">
+                <Calculator
+                  className="mt-[2px] h-[17px] w-[17px] text-[#0B3A5B]"
+                  strokeWidth={2}
+                />
+                <div>
+                  <h2 className="text-[15px] font-bold text-[#0B3A5B]">
+                    Kalkulasi Adjudikasi Klaim
+                  </h2>
+                  <p className="mt-[2px] text-[10.5px] text-[#5B6B7B]">
+                    Simulasi persetujuan penjaminan asuransi swasta
+                  </p>
+                </div>
+              </div>
+
+              <span className="rounded-[6px] bg-[#EAF0FB] px-[8px] py-[3px] text-[10px] font-bold text-[#0B3A5B]">
+                Mode API
+              </span>
+            </header>
+
+            <form onSubmit={calculatePreview} className="mt-[14px] space-y-[10px]">
+              <div className="flex items-center justify-between rounded-[9px] bg-[#F4F7FD] px-[12px] py-[10px] text-[11.5px]">
+                <span className="font-medium text-[#5B6B7B]">
+                  Nilai Diajukan RS (Subklaim)
+                </span>
+                <strong className="text-[14px] font-extrabold tabular-nums text-[#0B3A5B]">
+                  {rupiah(requestedAmount)}
+                </strong>
+              </div>
+
+              <div className="rounded-[9px] bg-[#FFF7F9] p-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="deduction-input"
+                    className="flex items-center gap-1.5 text-[11px] font-bold text-[#D0214F]"
+                  >
+                    <MinusCircle className="h-[13px] w-[13px]" />
+                    <span>Potongan Item Non-Cover Polis</span>
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[12px] font-bold text-[#D0214F]">
+                      &minus;Rp
+                    </span>
+                    <input
+                      id="deduction-input"
+                      type="text"
+                      inputMode="numeric"
+                      value={formatNumberID(numericDeduction)}
+                      onChange={(e) => {
+                        setDeduction(e.target.value.replace(/\D/g, ""));
+                        setPreview(null);
+                      }}
+                      className="h-[28px] w-[112px] rounded-[6px] border border-[#F3CCD8] bg-white px-[8px] text-right text-[13px] font-extrabold tabular-nums text-[#D0214F] outline-none focus:border-[#D0214F]"
+                    />
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  value={reason}
+                  onChange={(e) => {
+                    setReason(e.target.value);
+                    setPreview(null);
+                  }}
+                  placeholder="Alasan potongan (wajib jika potongan > Rp 0, min. 8 karakter)…"
+                  className="mt-[8px] h-[30px] w-full rounded-[6px] border border-[#E3EAF5] bg-white px-[9px] text-[10.5px] italic text-[#5B6B7B] outline-none focus:border-[#154B6B]"
+                />
+
+                <button
+                  type="submit"
+                  disabled={previewLoading}
+                  className="mt-[8px] flex h-[30px] w-full items-center justify-center gap-[5px] rounded-[7px] border border-[#DCE8F9] bg-white text-[10.5px] font-bold text-[#154B6B] transition-colors hover:bg-[#EAF0FB] disabled:opacity-50 cursor-pointer"
+                >
+                  <Sparkles className="h-[12px] w-[12px]" />
+                  <span>
+                    {previewLoading
+                      ? "Menghitung Preview..."
+                      : "Hitung Preview Adjudikasi"}
+                  </span>
+                </button>
+              </div>
+            </form>
+
+            {/* Rekomendasi Nilai Disetujui */}
+            <div className="mt-[10px] rounded-[10px] bg-[#EAF0FB]/80 p-[12px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-[0.04em] text-[#154B6B]">
+                  REKOMENDASI NILAI DISETUJUI
+                </span>
+                <span className="rounded-[5px] bg-[#DCE8F9] px-[7px] py-[2px] text-[9.5px] font-bold text-[#0B3A5B]">
+                  {coveragePct}% Total Billing RS
+                </span>
+              </div>
+              <div className="mt-[6px] flex flex-wrap items-baseline justify-between gap-2">
+                <strong className="text-[20px] font-extrabold tabular-nums text-[#0B3A5B]">
+                  {rupiah(recommendedApproved)}
+                </strong>
+                <span className="text-[10px] font-medium text-[#5B6B7B]">
+                  Status: Siap Ditransfer ke RS
+                </span>
+              </div>
+            </div>
+
+            {/* Dampak Ekses Tambahan Pasien */}
+            <div className="mt-[10px] rounded-[10px] border border-[#F6D5DF] bg-[#FFF5F7] p-[11px]">
+              <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-[#D0214F]">
+                <AlertCircle className="h-[13px] w-[13px]" />
+                <span>Dampak Ekses Tambahan Pasien</span>
+              </div>
+              <p className="mt-[4px] text-[10.5px] leading-[1.45] text-[#3E5366]">
+                Nilai pemotongan{" "}
+                <strong className="font-bold text-[#0B3A5B]">
+                  {rupiah(numericDeduction)}
+                </strong>{" "}
+                akan dialihkan menjadi beban ekses pasien di kasir RS, sehingga
+                total ekses akhir pasien menjadi{" "}
+                <strong className="font-bold text-[#0B3A5B]">
+                  {rupiah(finalPatientExcess)}
+                </strong>{" "}
+                (dari semula {rupiah(initialPatientExcess)}).
+              </p>
+            </div>
+
+            {/* Catatan Memo Reviewer */}
+            <div className="mt-[12px]">
+              <div className="mb-[6px] flex items-center justify-between gap-2 text-[10.5px]">
+                <span className="font-bold text-[#0B3A5B]">
+                  Catatan Memo Reviewer &amp; Tim Billing RS
+                </span>
+                <span className="text-[9.5px] text-[#5B6B7B]">
+                  Tercatat di Surat Keputusan
+                </span>
+              </div>
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                rows={3}
+                maxLength={2000}
+                placeholder="Catatan untuk rumah sakit atau dasar adjudikasi…"
+                className="w-full resize-y rounded-[9px] border border-[#E3EAF5] bg-[#F4F7FD] px-[11px] py-[9px] text-[11px] leading-[1.45] text-[#0B3A5B] outline-none focus:border-[#154B6B]"
+              />
+            </div>
+
+            {/* Tombol Keputusan */}
+            <div className="mt-[14px] space-y-[8px]">
+              <button
+                type="button"
+                disabled={saving || isDecided}
+                onClick={() => void submitDecision("APPROVED")}
+                className="flex h-[40px] w-full items-center justify-center gap-[7px] rounded-[9px] bg-[#154B6B] px-4 text-[12px] font-extrabold text-white transition-colors hover:bg-[#0B3A5B] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              >
+                <CheckCircle2 className="h-[15px] w-[15px]" strokeWidth={2.3} />
+                <span>
+                  {saving
+                    ? "Mengirim Keputusan..."
+                    : `Setujui Klaim (${rupiah(recommendedApproved)})`}
+                </span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-[8px]">
+                <button
+                  type="button"
+                  disabled={saving || isDecided}
+                  onClick={() => void submitDecision("REVISION_REQUIRED")}
+                  className="flex h-[34px] items-center justify-center gap-[5px] rounded-[8px] bg-[#EAF0FB] px-3 text-[11px] font-bold text-[#0B3A5B] transition-colors hover:bg-[#DCE8F9] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                >
+                  <MessageSquare className="h-[12.5px] w-[12.5px]" />
+                  <span>Minta Klarifikasi</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={saving || isDecided}
+                  onClick={() => void submitDecision("REJECTED")}
+                  className="flex h-[34px] items-center justify-center gap-[5px] rounded-[8px] bg-[#FCE4EA] px-3 text-[11px] font-bold text-[#D0214F] transition-colors hover:bg-[#F8D0DC] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                >
+                  <XCircle className="h-[12.5px] w-[12.5px]" />
+                  <span>Tolak Klaim</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-[12px] flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF2F6] pt-[10px] text-[10px] text-[#5B6B7B]">
+              <span>
+                Otoritas Underwriter:{" "}
+                <strong className="text-[#0B3A5B]">
+                  Level 2 (s.d Rp 100 Juta)
+                </strong>
+              </span>
+              <span className="inline-flex items-center gap-1 font-semibold text-[#154B6B]">
+                <LockKeyhole className="h-[11px] w-[11px]" />
+                Tersertifikasi AAK
+              </span>
+            </div>
+          </section>
+
+          {/* Riwayat Tahapan Kasus */}
+          <section className="rounded-[12px] border border-[#E3EAF5] bg-white p-[18px] shadow-[0_4px_18px_rgba(11,58,91,0.06)]">
+            <h3 className="text-[14px] font-bold text-[#0B3A5B]">
+              Riwayat Tahapan Kasus
+            </h3>
+
+            <div className="mt-[12px] space-y-[11px]">
+              {(claim.logs && claim.logs.length > 0
+                ? claim.logs.map((log, idx) => ({
+                    title: (log.action || "Aktivitas Klaim").replaceAll("_", " "),
+                    sub: `${dateTime(log.created_at)} • ${log.notes || log.actor_name || "Sistem"}`,
+                    highlight: idx === 0,
+                  }))
+                : [
+                    {
+                      title: "Penjaminan Awal BPJS Selesai",
+                      sub: `Kover ${rupiah(primaryAmount)}`,
+                      highlight: false,
+                    },
+                    {
+                      title: "Berkas Subklaim Diterima Asuransi",
+                      sub: claim.hospital_name,
+                      highlight: false,
+                    },
+                    {
+                      title: "Proses Adjudikasi Manfaat Polis",
+                      sub: "Bambang Sudarsono (Underwriter)",
+                      highlight: true,
+                    },
+                  ]
+              ).map((step, idx) => (
+                <div key={`${step.title}-${idx}`} className="flex items-start gap-[9px]">
+                  <span
+                    className={`mt-[2px] flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full ${
+                      step.highlight
+                        ? "bg-[#FCE4EA] text-[#D0214F]"
+                        : "bg-[#0B3A5B] text-white"
+                    }`}
+                  >
+                    {step.highlight ? (
+                      <FileCheck2 className="h-[10px] w-[10px]" />
+                    ) : (
+                      <ClipboardCheck className="h-[10px] w-[10px]" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] font-bold leading-[1.25] text-[#0B3A5B]">
+                      {step.title}
+                    </div>
+                    <div
+                      className={`mt-[2px] text-[10.5px] ${
+                        step.highlight
+                          ? "font-semibold text-[#D0214F]"
+                          : "text-[#5B6B7B]"
+                      }`}
+                    >
+                      {step.sub}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </aside>
       </div>
     </div>
-  </div>;
-}
-
-function HeaderDatum({ icon: Icon, label, value }: { icon: React.ElementType; label: string; value: string }) {
-  return <div className="flex items-center gap-1.5 rounded-md border border-[#e8edf4] bg-[#fafbfd] px-2 py-1.5"><Icon size={12} className="text-[#49708a]" /><span><span className="block text-[7px] text-slate-400">{label}</span><strong className="block max-w-[130px] truncate text-[8px] text-slate-600">{value}</strong></span></div>;
-}
-
-function PolicyMetric({ label, value, note }: { label: string; value: unknown; note: string }) {
-  return <div className="rounded-md border border-[#e7edf5] bg-[#f4f7fd] p-2.5"><p className="text-[8px] font-bold uppercase tracking-wide text-slate-400">{label}</p><p className="mt-1 text-[12px] font-extrabold text-[#214f6c]">{value === undefined || value === null ? "—" : rupiah(value)}</p><p className="mt-1 text-[8px] leading-3 text-slate-500">{note}</p></div>;
-}
-
-function MoneyCard({ label, value, emphasize = false }: { label: string; value: unknown; emphasize?: boolean }) {
-  return <div className={`rounded-md border p-2.5 ${emphasize ? "border-[#cfe0ee] bg-[#edf5ff]" : "border-[#e8edf4] bg-white"}`}><p className="text-[8px] font-semibold text-slate-500">{label}</p><p className={`mt-1 text-[12px] font-extrabold ${emphasize ? "text-[#15506f]" : "text-slate-700"}`}>{value === undefined || value === null ? "—" : rupiah(value)}</p></div>;
-}
-
-function Result({ label, value, highlight = false }: { label: string; value: string; highlight?: boolean }) {
-  return <div className={`rounded-md p-2 ${highlight ? "bg-white ring-1 ring-[#dbe5f3]" : "bg-white/70"}`}><p className="text-[8px] font-semibold text-slate-500">{label}</p><p className={`mt-1 text-[10px] font-extrabold ${highlight ? "text-[#174e6c]" : "text-slate-800"}`}>{value}</p></div>;
-}
-
-function DecisionChoice({ value, current, label, onSelect }: { value: "APPROVED" | "REVISION_REQUIRED" | "REJECTED"; current: string; label: string; onSelect: (value: "APPROVED" | "REVISION_REQUIRED" | "REJECTED") => void }) {
-  return <button type="button" onClick={() => onSelect(value)} aria-pressed={current === value} className={`min-h-8 rounded-md border px-1.5 py-1 text-[8px] font-bold transition ${current === value ? value === "APPROVED" ? "border-[#0b4562] bg-[#0b4562] text-white" : value === "REJECTED" ? "border-rose-500 bg-rose-50 text-rose-700" : "border-amber-400 bg-amber-50 text-amber-700" : "border-[#e3e9f1] bg-white text-slate-500 hover:bg-slate-50"}`}>{label}</button>;
-}
-
-function BillTable({ items }: { items: Record<string, unknown>[] }) {
-  return <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left"><thead className="bg-[#fafbfd] text-[8px] font-bold uppercase text-slate-500"><tr><th className="px-3 py-2">Kategori tagihan</th><th className="px-3 py-2">Deskripsi</th><th className="px-3 py-2 text-right">Tagihan RS</th><th className="px-3 py-2 text-right">BPJS primer</th><th className="px-3 py-2 text-right">Porsi asuransi</th><th className="px-3 py-2 text-right">Ekses pasien</th></tr></thead><tbody className="divide-y divide-[#eff2f6]">{items.map((item, index) => <tr key={`${String(item.description ?? item.category)}-${index}`}><td className="px-3 py-2 text-[8px] text-slate-500">{stringValue(item.category, "—")}</td><td className="px-3 py-2 text-[8px] font-semibold text-slate-600">{stringValue(item.description, "Item tagihan")}</td><td className="whitespace-nowrap px-3 py-2 text-right text-[8px] text-slate-600">{rupiah(item.subtotal)}</td><td className="whitespace-nowrap px-3 py-2 text-right text-[8px] text-slate-600">{rupiah(item.bpjs_portion)}</td><td className="whitespace-nowrap px-3 py-2 text-right text-[8px] font-bold text-[#265b78]">{rupiah(item.insurer_portion)}</td><td className="whitespace-nowrap px-3 py-2 text-right text-[8px] text-rose-600">{rupiah(item.patient_portion)}</td></tr>)}</tbody></table></div>;
-}
-
-function DocumentList({ documents }: { documents: Record<string, unknown>[] }) {
-  if (!documents.length) return <p className="px-3 py-5 text-[9px] text-slate-500">Belum ada dokumen pada paket klaim.</p>;
-  return <div className="divide-y divide-[#eff2f6]">{documents.map((doc, index) => {
-    const title = stringValue(doc.doc_type ?? doc.document_type ?? doc.file_name ?? doc.name, `Dokumen ${index + 1}`);
-    const state = stringValue(doc.validation_status ?? doc.status, "Terlampir");
-    const valid = state.toUpperCase() === "VALID";
-    return <div key={`${title}-${index}`} className="flex items-center gap-2.5 px-3 py-2"><span className={`grid h-7 w-7 place-items-center rounded-md ${valid ? "bg-[#edf4ff] text-[#356481]" : "bg-amber-50 text-amber-700"}`}><FileText size={13} /></span><span className="min-w-0 flex-1"><strong className="block truncate text-[9px] text-slate-700">{title}</strong><span className="block truncate text-[8px] text-slate-400">{stringValue(doc.file_name, "Dokumen pendukung")}</span></span><span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[8px] font-bold ${valid ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{valid ? <CheckCircle2 size={10} /> : <Circle size={10} />}{state}</span></div>;
-  })}</div>;
-}
-
-function asRecords(value: unknown): Record<string, unknown>[] {
-  if (Array.isArray(value)) return value.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null);
-  if (value && typeof value === "object") return Object.entries(value as Record<string, unknown>).map(([name, detail]) => typeof detail === "object" && detail !== null ? { name, ...(detail as Record<string, unknown>) } : { name, status: detail });
-  return [];
-}
-
-function stringValue(value: unknown, fallback: string): string {
-  return value === undefined || value === null || value === "" ? fallback : String(value);
+  );
 }

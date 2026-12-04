@@ -331,26 +331,136 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
   }, [refresh]);
 
   const data = caseData ?? SHOWCASE_CASE_DETAIL;
-  const isShowcase = data.case_number === "KAS-2026-001";
+  const isShowcase = isOfflinePreview && data.case_number === "KAS-2026-001";
 
-  const split = data.split_bill ?? SHOWCASE_CASE_DETAIL.split_bill!;
-  const totalBill = data.total_hospital_bill || 125_000_000;
-  const jknTariff = data.ina_cbg_tariff || 50_000_000;
-  const bpjsEst = split.bpjs_estimated || 37_500_000;
-  const insurerEst = split.insurer_estimated || 72_500_000;
-  const patientEst = split.patient_estimated || 15_000_000;
-  const bpjsPct = Math.round(split.bpjs_percent || 30);
-  const insurerPct = Math.round(split.insurer_percent || 58);
-  const patientPct = Math.max(0, 100 - bpjsPct - insurerPct);
+  const totalBill = data.total_hospital_bill || 0;
+  const jknTariff = data.ina_cbg_tariff || 0;
+  const bpjsEst = data.split_bill ? data.split_bill.bpjs_estimated : isOfflinePreview ? 37_500_000 : 0;
+  const insurerEst = data.split_bill ? data.split_bill.insurer_estimated : isOfflinePreview ? 72_500_000 : 0;
+  const patientEst = data.split_bill
+    ? (data.split_bill.patient_final_excess ?? data.split_bill.patient_estimated)
+    : isOfflinePreview
+      ? 15_000_000
+      : Math.max(0, totalBill - bpjsEst - insurerEst);
+  const bpjsPct = data.split_bill ? Math.round(data.split_bill.bpjs_percent) : isOfflinePreview ? 30 : 0;
+  const insurerPct = data.split_bill ? Math.round(data.split_bill.insurer_percent) : isOfflinePreview ? 58 : 0;
+  const patientPct = data.split_bill ? Math.max(0, 100 - bpjsPct - insurerPct) : isOfflinePreview ? 12 : 100;
 
-  const docBadgeCount =
-    documentsData.documents.length > 0 ? documentsData.documents.length : 5;
-  const subclaimBadgeCount =
-    data.subclaims.length > 0 ? data.subclaims.length : 2;
+  const bpjsClaim = data.subclaims.find((c) => c.payer_type === "BPJS");
+  const insurerClaim = data.subclaims.find(
+    (c) => c.payer_type === "PRIVATE_INSURANCE"
+  );
+
+  const subclaimStatusBadge = (
+    status: string | undefined,
+    fallbackLabel: string
+  ): { label: string; bg: string; text: string; dot: string } => {
+    switch (status) {
+      case "APPROVED":
+        return {
+          label: "Disetujui Penuh",
+          bg: "bg-[#D6F2E4]",
+          text: "text-[#12805F]",
+          dot: "bg-[#12805F]",
+        };
+      case "REVISION_REQUIRED":
+        return {
+          label: "Perlu Revisi",
+          bg: "bg-[#FCE4EA]",
+          text: "text-[#D0214F]",
+          dot: "bg-[#D0214F]",
+        };
+      case "REJECTED":
+        return {
+          label: "Ditolak",
+          bg: "bg-[#FCE4EA]",
+          text: "text-[#D0214F]",
+          dot: "bg-[#D0214F]",
+        };
+      case "IN_REVIEW":
+        return {
+          label: "Sedang Ditinjau Reviewer",
+          bg: "bg-[#FCE4EA]",
+          text: "text-[#D0214F]",
+          dot: "bg-[#D0214F]",
+        };
+      case "SUBMITTED":
+        return {
+          label: "Diajukan ke Penjamin",
+          bg: "bg-[#DCE8F9]",
+          text: "text-[#0B3A5B]",
+          dot: "bg-[#0B3A5B]",
+        };
+      case "DRAFT":
+        return {
+          label: "Draft (Belum Diajukan)",
+          bg: "bg-[#FFE4C4]",
+          text: "text-[#A8510B]",
+          dot: "bg-[#A8510B]",
+        };
+      default:
+        return {
+          label: fallbackLabel,
+          bg: "bg-[#EAF0FB]",
+          text: "text-[#5B6B7B]",
+          dot: "bg-[#5B6B7B]",
+        };
+    }
+  };
+
+  const bpjsStatusInfo = subclaimStatusBadge(
+    bpjsClaim?.status,
+    isOfflinePreview ? "Disetujui Penuh" : "Belum Diterbitkan"
+  );
+  const insurerStatusInfo = subclaimStatusBadge(
+    insurerClaim?.status,
+    isOfflinePreview ? "Sedang Ditinjau Reviewer" : "Belum Diterbitkan"
+  );
+
+  const bpjsDocs = documentsData.documents.filter(
+    (d) => d.target_payer === "BPJS" && d.is_mandatory
+  );
+  const bpjsValidDocs = bpjsDocs.filter(
+    (d) => d.validation_status === "VALID"
+  ).length;
+  const insurerDocs = documentsData.documents.filter(
+    (d) => d.target_payer === "PRIVATE_INSURANCE" && d.is_mandatory
+  );
+  const insurerValidDocs = insurerDocs.filter(
+    (d) => d.validation_status === "VALID"
+  ).length;
+
+  const docBadgeCount = isOfflinePreview
+    ? 5
+    : documentsData.documents.length;
+  const subclaimBadgeCount = isOfflinePreview ? 2 : data.subclaims.length;
 
   const activeStep = isShowcase
     ? 4
-    : Math.min(Math.max(data.workflow_step || 4, 1), 6);
+    : Math.min(Math.max(data.workflow_step || 1, 1), 6);
+  const progressPercent = isShowcase
+    ? 67
+    : Math.round((activeStep / 6) * 100);
+  const progressLabel = isShowcase
+    ? "Menunggu Rekonsiliasi"
+    : [
+        "Registrasi Kasus",
+        "Kelengkapan Berkas",
+        "Penerapan Split Bill",
+        "Review Penjamin",
+        "Menunggu Pelunasan",
+        "Selesai",
+      ][activeStep - 1];
+
+  const coordinationBadgeLabel = isShowcase
+    ? "Dalam Proses Koordinasi"
+    : ({
+        IN_PROGRESS: "Dalam Proses Koordinasi",
+        IN_REVIEW: "Sedang Ditinjau Penjamin",
+        ACTION_REQUIRED: "Perlu Tindak Lanjut",
+        APPROVED: "Klaim Disetujui",
+        SETTLED: "Selesai & Lunas",
+      }[data.coordination_status] ?? data.coordination_status.replaceAll("_", " "));
 
   const stepperItems = [
     {
@@ -361,27 +471,39 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
     {
       num: 2,
       title: "2. Berkas Dokumen",
-      sub: `Lengkap ${docBadgeCount} Berkas`,
+      sub: isShowcase
+        ? "Lengkap 5 Berkas"
+        : `${documentsData.documents.filter((d) => d.validation_status === "VALID").length} dari ${docBadgeCount} Valid`,
     },
     {
       num: 3,
       title: "3. Subklaim Terbit",
-      sub: "BPJS & Swasta",
+      sub:
+        data.simulation_mode === "NON_COB" ? "BPJS Tunggal" : "BPJS & Swasta",
     },
     {
       num: 4,
       title: "4. Review Penjamin",
-      sub: "BPJS OK · Swasta In-Rev",
+      sub: isShowcase
+        ? "BPJS OK · Swasta In-Rev"
+        : `BPJS: ${bpjsClaim?.status ?? "—"} · Swasta: ${insurerClaim?.status ?? "—"}`,
     },
     {
       num: 5,
       title: "5. Rekonsiliasi Split",
-      sub: "Menunggu Swasta",
+      sub:
+        data.coordination_status === "APPROVED" ||
+        data.coordination_status === "SETTLED"
+          ? "Siap Pelunasan"
+          : "Menunggu Penjamin",
     },
     {
       num: 6,
       title: "6. Selesai",
-      sub: "Discharge & Pelunasan",
+      sub:
+        data.payment_status === "PAID"
+          ? "Pelunasan Selesai"
+          : "Discharge & Pelunasan",
     },
   ];
 
@@ -407,10 +529,9 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
     };
   });
 
-  const displayMemos =
-    liveMemos.length > 0
-      ? [...localMemos, ...liveMemos].slice(0, 5)
-      : [...localMemos, ...SHOWCASE_MEMOS].slice(0, 5);
+  const displayMemos = !isOfflinePreview
+    ? [...localMemos, ...liveMemos].slice(0, 5)
+    : [...localMemos, ...SHOWCASE_MEMOS].slice(0, 5);
 
   const handleSendMemo = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -576,7 +697,7 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                   className="h-[5px] w-[5px] rounded-full bg-[#0B3A5B]"
                   aria-hidden="true"
                 />
-                Dalam Proses Koordinasi
+                {coordinationBadgeLabel}
               </span>
 
               <span className="inline-flex items-center gap-[5px] rounded-full bg-[#EAF0FB] px-[10px] py-[4px] text-[10.5px] font-bold leading-none text-[#0B3A5B]">
@@ -639,7 +760,7 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
             TAHAPAN ALUR KOORDINASI KASUS (COB WORKFLOW)
           </h2>
           <span className="text-[11px] font-bold text-[#0B3A5B]">
-            Progress 67% (Menunggu Rekonsiliasi)
+            Progress {progressPercent}% ({progressLabel})
           </span>
         </div>
 
@@ -769,7 +890,7 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                     Rekam Medis (RM)
                   </div>
                   <div className="mt-[3px] text-[13.5px] font-bold leading-[1.2] text-[#0B3A5B]">
-                    RM-98210
+                    {isShowcase ? "RM-98210" : data.patient.patient_code}
                   </div>
                   <div className="mt-[4px] text-[10.5px] leading-[1.3] text-[#5B6B7B]">
                     Usia: 34 Th &middot;
@@ -783,9 +904,15 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                     Dokter PJ (DPJP)
                   </div>
                   <div className="mt-[3px] text-[13.5px] font-bold leading-[1.2] text-[#0B3A5B]">
-                    dr. Hendra W.,
-                    <br />
-                    Sp.PD
+                    {isShowcase ? (
+                      <>
+                        dr. Hendra W.,
+                        <br />
+                        Sp.PD
+                      </>
+                    ) : (
+                      data.dpjp_name || "Belum ditentukan"
+                    )}
                   </div>
                   <div className="mt-[4px] text-[10.5px] leading-[1.3] text-[#5B6B7B]">
                     Kardiovaskular (KKV)
@@ -797,7 +924,9 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                     Ruang Rawat
                   </div>
                   <div className="mt-[3px] text-[13.5px] font-bold leading-[1.2] text-[#D0214F]">
-                    Eksekutif VVIP
+                    {isShowcase
+                      ? "Eksekutif VVIP"
+                      : data.entitled_class || data.room_name}
                   </div>
                   <div className="mt-[4px] text-[10.5px] leading-[1.3] text-[#5B6B7B]">
                     Hak Asal: BPJS Kelas 1
@@ -919,18 +1048,24 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                       </span>
                     </div>
                     <p className="mt-[2px] text-[10.5px] text-[#5B6B7B]">
-                      ID Subklaim: CLM-BPJS-2026-091 &middot; No. SEP:
-                      0041R0011026V009218
+                      ID Subklaim:{" "}
+                      {bpjsClaim?.subclaim_code ||
+                        (isShowcase ? "CLM-BPJS-2026-091" : "Belum diterbitkan")}{" "}
+                      &middot; No. SEP:{" "}
+                      {bpjsClaim?.sep_number ||
+                        (isShowcase ? "0041R0011026V009218" : "Menunggu pengajuan")}
                     </p>
                   </div>
                 </div>
 
-                <span className="inline-flex shrink-0 items-center gap-[5px] rounded-full bg-[#DCE8F9] px-[10px] py-[4px] text-[10.5px] font-bold leading-none text-[#0B3A5B]">
+                <span
+                  className={`inline-flex shrink-0 items-center gap-[5px] rounded-full px-[10px] py-[4px] text-[10.5px] font-bold leading-none ${bpjsStatusInfo.bg} ${bpjsStatusInfo.text}`}
+                >
                   <CheckCircle2
                     className="h-[11.5px] w-[11.5px]"
                     strokeWidth={2.3}
                   />
-                  Disetujui Penuh
+                  {bpjsStatusInfo.label}
                 </span>
               </div>
 
@@ -939,7 +1074,7 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                 <div>
                   <div className="text-[10px] text-[#5B6B7B]">Nilai Diajukan</div>
                   <div className="mt-[3px] text-[15px] font-extrabold tabular-nums text-[#0B3A5B]">
-                    {formatRp(bpjsEst)}
+                    {formatRp(bpjsClaim?.requested_amount ?? bpjsEst)}
                   </div>
                   <div className="mt-[2px] text-[10px] text-[#5B6B7B]">
                     Tarif Klaim JKN 75% Regulasi
@@ -951,10 +1086,16 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                     Nilai Disetujui Penjamin
                   </div>
                   <div className="mt-[3px] text-[15px] font-extrabold tabular-nums text-[#1F5F8B]">
-                    {formatRp(bpjsEst)}
+                    {isShowcase
+                      ? formatRp(bpjsEst)
+                      : bpjsClaim?.status === "APPROVED"
+                        ? formatRp(bpjsClaim.approved_amount)
+                        : "Rp 0"}
                   </div>
                   <div className="mt-[2px] text-[10px] font-bold text-[#0B3A5B]">
-                    100% dari pengajuan JKN
+                    {bpjsClaim?.status === "APPROVED" || isShowcase
+                      ? "100% dari pengajuan JKN"
+                      : "Menunggu keputusan BPJS"}
                   </div>
                 </div>
 
@@ -967,7 +1108,11 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                       className="h-[13px] w-[13px] shrink-0 text-[#0B3A5B]"
                       strokeWidth={2.2}
                     />
-                    <span>3 dari 3 Dokumen Lengkap</span>
+                    <span>
+                      {isShowcase || bpjsDocs.length === 0
+                        ? "3 dari 3 Dokumen Lengkap"
+                        : `${bpjsValidDocs} dari ${bpjsDocs.length} Dokumen Valid`}
+                    </span>
                   </div>
                   <div className="mt-[2px] text-[10px] text-[#5B6B7B]">
                     SEP, Resume Medis, Billing Rinci
@@ -983,12 +1128,15 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                 />
                 <div className="text-[10.5px] leading-[1.4] text-[#0B3A5B]">
                   <div className="font-bold">
-                    Catatan Verifikator BPJS (dr. Triana M.)
+                    Catatan Verifikator BPJS (
+                    {bpjsClaim?.reviewer_name || "dr. Triana M."})
                   </div>
                   <p className="mt-[2px]">
-                    “Klaim sesuai indikasi medis dan regulasi Ina-CBGs Kelas 1
-                    rawat inap. Disetujui penuh untuk batas pertanggungan
-                    primer.”
+                    {bpjsClaim?.reviewer_notes
+                      ? `“${bpjsClaim.reviewer_notes}”`
+                      : isShowcase
+                        ? "“Klaim sesuai indikasi medis dan regulasi Ina-CBGs Kelas 1 rawat inap. Disetujui penuh untuk batas pertanggungan primer.”"
+                        : "Belum ada catatan verifikator BPJS. Ajukan subklaim pada tab Koordinasi Subklaim untuk memulai review."}
                   </p>
                 </div>
               </div>
@@ -996,7 +1144,11 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
               {/* Baris dasar */}
               <div className="mt-[12px] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[10.5px] text-[#5B6B7B]">
-                  Terverifikasi pada 14 Okt 2026, 11:20 WIB
+                  {bpjsClaim?.last_synced_at
+                    ? `Terakhir sinkron: ${formatDate(bpjsClaim.last_synced_at)}`
+                    : isShowcase
+                      ? "Terverifikasi pada 14 Okt 2026, 11:20 WIB"
+                      : "Belum tersinkron dengan portal BPJS"}
                 </span>
                 <button
                   type="button"
@@ -1018,27 +1170,32 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                 <div>
                   <div className="flex flex-wrap items-baseline gap-x-[6px]">
                     <h3 className="text-[15px] font-bold leading-[1.25] text-[#0B3A5B]">
-                      Subklaim 2 — Asuransi Sehat Sentosa
+                      Subklaim 2 —{" "}
+                      {insurerClaim?.payer_name || "Asuransi Sehat Sentosa"}
                     </h3>
                     <span className="text-[10.5px] font-semibold text-[#D0214F]">
                       (Penjamin Tambahan / Supplementary)
                     </span>
                   </div>
                   <p className="mt-[2px] text-[10.5px] text-[#5B6B7B]">
-                    ID Subklaim: CLM-AST-2026-114 &middot; Polis:
-                    GOLD-EXEC-889104
+                    ID Subklaim:{" "}
+                    {insurerClaim?.subclaim_code ||
+                      (isShowcase ? "CLM-AST-2026-114" : "Belum diterbitkan")}{" "}
+                    &middot; Polis: GOLD-EXEC-889104
                   </p>
                 </div>
               </div>
 
               {/* Pill status di baris sendiri rata kiri sejajar badge */}
               <div className="mt-[9px]">
-                <span className="inline-flex items-center gap-[5px] rounded-full bg-[#FCE4EA] px-[10px] py-[4px] text-[10.5px] font-bold leading-none text-[#D0214F]">
+                <span
+                  className={`inline-flex items-center gap-[5px] rounded-full px-[10px] py-[4px] text-[10.5px] font-bold leading-none ${insurerStatusInfo.bg} ${insurerStatusInfo.text}`}
+                >
                   <span
-                    className="h-[5px] w-[5px] rounded-full bg-[#D0214F]"
+                    className={`h-[5px] w-[5px] rounded-full ${insurerStatusInfo.dot}`}
                     aria-hidden="true"
                   />
-                  Sedang Ditinjau Reviewer
+                  {insurerStatusInfo.label}
                 </span>
               </div>
 
@@ -1049,7 +1206,7 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                     Nilai Diajukan (Eksk. Selisih)
                   </div>
                   <div className="mt-[3px] text-[15px] font-extrabold tabular-nums text-[#0B3A5B]">
-                    {formatRp(insurerEst)}
+                    {formatRp(insurerClaim?.requested_amount ?? insurerEst)}
                   </div>
                   <div className="mt-[2px] text-[10px] leading-[1.3] text-[#5B6B7B]">
                     Kamar VVIP &amp; Kateterisasi Tambahan
@@ -1058,10 +1215,22 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
 
                 <div>
                   <div className="text-[10px] text-[#5B6B7B]">
-                    Status Adjudikasi
+                    {insurerClaim?.status === "APPROVED"
+                      ? "Nilai Disetujui Penjamin"
+                      : "Status Adjudikasi"}
                   </div>
-                  <div className="mt-[3px] text-[15px] font-extrabold text-[#D0214F]">
-                    Review Limit
+                  <div
+                    className={`mt-[3px] text-[15px] font-extrabold ${
+                      insurerClaim?.status === "APPROVED"
+                        ? "tabular-nums text-[#12805F]"
+                        : "text-[#D0214F]"
+                    }`}
+                  >
+                    {insurerClaim?.status === "APPROVED"
+                      ? formatRp(insurerClaim.approved_amount)
+                      : isShowcase
+                        ? "Review Limit"
+                        : insurerStatusInfo.label}
                   </div>
                   <div className="mt-[2px] text-[10px] text-[#5B6B7B]">
                     Limit Tahunan: Rp 200.000.000
@@ -1077,7 +1246,11 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                       className="h-[13px] w-[13px] shrink-0 text-[#D9731A]"
                       strokeWidth={2.2}
                     />
-                    <span>4 dari 5 Dokumen Valid</span>
+                    <span>
+                      {isShowcase || insurerDocs.length === 0
+                        ? "4 dari 5 Dokumen Valid"
+                        : `${insurerValidDocs} dari ${insurerDocs.length} Dokumen Valid`}
+                    </span>
                   </div>
                   <div className="mt-[2px] text-[10px] font-bold text-[#D0214F]">
                     Validasi Billing Eksekutif RS
@@ -1093,18 +1266,25 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                 />
                 <div className="text-[10.5px] leading-[1.4] text-[#0B3A5B]">
                   <div className="font-bold text-[#D0214F]">
-                    Catatan Underwriting / Reviewer Asuransi (Bambang S.)
+                    Catatan Underwriting / Reviewer Asuransi (
+                    {insurerClaim?.reviewer_name || "Bambang S."})
                   </div>
                   <p className="mt-[2px]">
-                    “Dokumen resume medis dan lembar persetujuan tindakan telah
-                    kami terima. Sedang melakukan validasi breakdown biaya alat
-                    medis stent intervensi non-formularium JKN.”
+                    {insurerClaim?.reviewer_notes
+                      ? `“${insurerClaim.reviewer_notes}”`
+                      : isShowcase
+                        ? "“Dokumen resume medis dan lembar persetujuan tindakan telah kami terima. Sedang melakukan validasi breakdown biaya alat medis stent intervensi non-formularium JKN.”"
+                        : "Belum ada catatan reviewer asuransi. Ajukan subklaim pada tab Koordinasi Subklaim untuk memulai adjudikasi."}
                   </p>
                 </div>
               </div>
 
               <div className="mt-[11px] text-[10.5px] text-[#5B6B7B]">
-                Terakhir diperbarui: 15 Okt 2026, 14:05 WIB
+                {insurerClaim?.last_synced_at
+                  ? `Terakhir diperbarui: ${formatDate(insurerClaim.last_synced_at)}`
+                  : isShowcase
+                    ? "Terakhir diperbarui: 15 Okt 2026, 14:05 WIB"
+                    : "Belum tersinkron dengan portal Asuransi"}
               </div>
 
               <div className="mt-[9px] flex flex-wrap items-center gap-[7px]">
@@ -1169,7 +1349,7 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                       Tanggungan BPJS JKN
                     </div>
                     <div className="mt-[1px] text-[9.5px] font-bold leading-[1.2] text-[#0B3A5B]">
-                      Telah Disetujui (100%)
+                      {isShowcase ? "Telah Disetujui (100%)" : bpjsStatusInfo.label}
                     </div>
                   </div>
                   <div className="shrink-0 text-[11.5px] font-bold tabular-nums text-[#0B3A5B]">
@@ -1181,10 +1361,12 @@ export function CaseDetailPage({ caseId }: { caseId: number }) {
                   <span className="h-[9px] w-[9px] shrink-0 rounded-full bg-[#F4527E]" />
                   <div className="min-w-0 flex-1">
                     <div className="text-[10.5px] font-bold leading-[1.2] text-[#0B3A5B]">
-                      Asuransi Sehat Sentosa
+                      {insurerClaim?.payer_name || "Asuransi Sehat Sentosa"}
                     </div>
                     <div className="mt-[1px] text-[9.5px] font-bold leading-[1.2] text-[#D0214F]">
-                      Dalam Verifikasi Dokumen
+                      {isShowcase
+                        ? "Dalam Verifikasi Dokumen"
+                        : insurerStatusInfo.label}
                     </div>
                   </div>
                   <div className="shrink-0 text-[11.5px] font-bold tabular-nums text-[#0B3A5B]">

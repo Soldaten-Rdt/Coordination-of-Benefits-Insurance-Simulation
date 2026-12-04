@@ -31,11 +31,13 @@ import {
   getDashboardSummary,
   updateSimulationMode,
 } from "@/lib/api";
+import { listCases } from "@/lib/api/cases";
 import { getAccessToken } from "@/lib/auth/token";
 import { cn } from "@/lib/utils/cn";
 import { useWorkspace } from "@/components/layout";
 import { Button, Modal, useToast } from "@/components/ui";
 import type { SimulationMode } from "@/types/api";
+import type { CaseListItem } from "@/types/case";
 import type { DashboardCaseTab } from "@/types/dashboard";
 
 interface CaseRowView {
@@ -194,6 +196,122 @@ const REFERENCE_ACTIONS: ActionPriorityView[] = [
   },
 ];
 
+function mapApiCaseToRow(item: CaseListItem): CaseRowView {
+  const codeParts = item.case_number.split("-");
+  const casePrefix = codeParts.length > 1 ? `${codeParts[0]}-` : "";
+  const caseSuffix =
+    codeParts.length > 1 ? codeParts.slice(1).join("-") : item.case_number;
+
+  const patParts = item.patient_code.split("-");
+  const patientCodePrefix =
+    patParts.length > 2
+      ? `${patParts.slice(0, -1).join("-")}-`
+      : item.patient_code;
+  const patientCodeSuffix =
+    patParts.length > 2 ? patParts[patParts.length - 1] : "";
+
+  const isJalan = item.care_type === "RAWAT_JALAN";
+  const created = new Date(item.created_at);
+  const dateLabel = Number.isNaN(created.getTime())
+    ? item.created_at
+    : created.toLocaleDateString("id-ID", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+
+  const statusMap: Record<
+    string,
+    {
+      label: string;
+      tone: "blue" | "pink" | "peach";
+      icon: "dot-navy" | "dot-red" | "check" | "clock";
+      subtext: string;
+      subtextRed?: boolean;
+      tab: DashboardCaseTab;
+    }
+  > = {
+    ACTION_REQUIRED: {
+      label: "Perlu Revisi",
+      tone: "pink",
+      icon: "dot-red",
+      subtext: "Tindak lanjut catatan penjamin",
+      subtextRed: true,
+      tab: "NEEDS_DOCUMENTS",
+    },
+    APPROVED: {
+      label: "Disetujui",
+      tone: "blue",
+      icon: "check",
+      subtext: "Siap rekonsiliasi & pelunasan",
+      tab: "READY_RECONCILE",
+    },
+    SETTLED: {
+      label: "Selesai",
+      tone: "blue",
+      icon: "check",
+      subtext: "Koordinasi & pelunasan tuntas",
+      tab: "READY_RECONCILE",
+    },
+    IN_REVIEW: {
+      label: "Sedang Ditinjau",
+      tone: "blue",
+      icon: "dot-navy",
+      subtext: "Menunggu keputusan penjamin",
+      tab: "IN_REVIEW",
+    },
+  };
+
+  const st = statusMap[item.coordination_status] ?? {
+    label: item.workflow_step <= 2 ? "Perlu Berkas" : "Dalam Proses",
+    tone: item.workflow_step <= 2 ? "peach" : "blue",
+    icon: item.workflow_step <= 2 ? "clock" : "dot-navy",
+    subtext: `Tahap ${item.workflow_step} dari 6 · ${item.simulation_mode}`,
+    tab: item.workflow_step <= 2 ? "NEEDS_DOCUMENTS" : "IN_REVIEW",
+  };
+
+  const paymentLabel =
+    item.payment_status === "PAID"
+      ? "Lunas"
+      : item.payment_status === "PARTIAL"
+        ? "Sebagian"
+        : "Menunggu";
+  const paymentTone: "peach" | "muted" | "blue" =
+    item.payment_status === "PAID"
+      ? "blue"
+      : item.payment_status === "PARTIAL"
+        ? "peach"
+        : "muted";
+
+  return {
+    id: item.id,
+    casePrefix,
+    caseSuffix,
+    fullCaseCode: item.case_number,
+    patientName: item.patient_name,
+    patientCodePrefix,
+    patientCodeSuffix,
+    careLabel: isJalan
+      ? "Rawat Jalan"
+      : item.room_name
+        ? `Rawat Inap (${item.room_name.split(" ")[0]})`
+        : "Rawat Inap",
+    careKind: isJalan ? "jalan" : "inap",
+    dateLabel,
+    primaryPayer: "BPJS Kesehatan",
+    secondaryPayer:
+      item.simulation_mode === "COB" ? "+ Asuransi Swasta (CoB)" : undefined,
+    claimStatusLabel: st.label,
+    claimStatusTone: st.tone,
+    claimStatusIcon: st.icon,
+    claimSubtext: st.subtext,
+    claimSubtextRed: st.subtextRed,
+    paymentLabel,
+    paymentTone,
+    tabCategory: st.tab,
+  };
+}
+
 export default function DashboardPage() {
   const { searchQuery, simulationMode, setSimulationMode } = useWorkspace();
   const { toast } = useToast();
@@ -215,6 +333,7 @@ export default function DashboardPage() {
 
   const [actions, setActions] =
     React.useState<ActionPriorityView[]>(REFERENCE_ACTIONS);
+  const [liveCases, setLiveCases] = React.useState<CaseRowView[] | null>(null);
 
   React.useEffect(() => {
     setDraftMode(simulationMode);
@@ -229,19 +348,25 @@ export default function DashboardPage() {
       getDashboardSummary(activeTab),
       getDashboardActionRequired(),
       getDashboardActivities(),
-    ]).then(([summaryRes, actionRes]) => {
+      listCases({ page: 1, limit: 20, tab: activeTab, q: searchQuery }),
+    ]).then(([summaryRes, actionRes, , casesRes]) => {
       if (cancelled) return;
 
       if (summaryRes.status === "fulfilled" && summaryRes.value.data?.kpi) {
         const k = summaryRes.value.data.kpi;
-        if (k.total_active_cases > 0) {
-          setKpi({
-            totalActive: k.total_active_cases,
-            needsDocs: k.needs_documents,
-            inReview: k.claims_in_review,
-            pendingCount: k.pending_payments,
-          });
-        }
+        setKpi({
+          totalActive: k.total_active_cases,
+          needsDocs: k.needs_documents,
+          inReview: k.claims_in_review,
+          pendingCount: k.pending_payments,
+        });
+      }
+
+      if (
+        casesRes.status === "fulfilled" &&
+        Array.isArray(casesRes.value.data)
+      ) {
+        setLiveCases(casesRes.value.data.map(mapApiCaseToRow));
       }
 
       if (
@@ -283,9 +408,12 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeTab]);
+  }, [activeTab, searchQuery]);
 
   const filteredCases = React.useMemo(() => {
+    if (liveCases !== null) {
+      return liveCases;
+    }
     const q = searchQuery.trim().toLowerCase();
     return REFERENCE_CASES.filter((row) => {
       const matchesTab = activeTab === "ALL" || row.tabCategory === activeTab;
@@ -301,7 +429,7 @@ export default function DashboardPage() {
         (row.secondaryPayer?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [activeTab, searchQuery]);
+  }, [activeTab, liveCases, searchQuery]);
 
   const handleSaveSimulationMode = async () => {
     setSavingMode(true);

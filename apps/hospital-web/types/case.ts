@@ -75,8 +75,14 @@ export interface CaseSubclaim {
   subclaim_code: string;
   payer_type: "BPJS" | "PRIVATE_INSURANCE";
   payer_name: string;
+  sep_number?: string;
   requested_amount: number;
   approved_amount: number;
+  non_cover_deduction?: number;
+  deduction_reason?: string;
+  reviewer_name?: string;
+  reviewer_notes?: string;
+  last_synced_at?: string | null;
   status: SubclaimStatus;
 }
 
@@ -153,6 +159,9 @@ export interface SplitBillResult {
   bpjs_estimated: number;
   insurer_estimated: number;
   patient_estimated: number;
+  bpjs_approved?: number;
+  insurer_approved?: number;
+  patient_final_excess?: number;
   is_applied?: boolean;
 }
 
