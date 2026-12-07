@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	openapi "github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/Docs/openapi"
 )
 
 func (a *App) registerSwaggerRoutes() {
@@ -13,6 +15,13 @@ func (a *App) registerSwaggerRoutes() {
 }
 
 func (a *App) swaggerSpec(w http.ResponseWriter, r *http.Request) {
+	if data, err := openapi.Spec(a.service); err == nil {
+		w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+		return
+	}
+
 	fileName := fmt.Sprintf("%s-api.yaml", a.service)
 	searchPaths := []string{
 		filepath.Join("docs", "openapi", fileName),

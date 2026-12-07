@@ -20,13 +20,27 @@ func Open(ctx context.Context, service string) (*pgxpool.Pool, error) {
 	if url == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
 	}
-	pool, err := pgxpool.New(ctx, url)
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("parse database config: %w", err)
+	}
+	if getenv("VERCEL") != "" {
+		// Serverless functions work best with small pools and no prepared statement cache (PgBouncer/Neon pooler safe).
+		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+		if cfg.MaxConns > 4 || !strings.Contains(url, "pool_max_conns=") {
+			cfg.MaxConns = 4
+		}
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
 	if err = pool.Ping(ctx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
+	}
+	if strings.EqualFold(getenv("SKIP_DB_MIGRATE"), "true") {
+		return pool, nil
 	}
 	files, err := migrations.ReadDir("migrations")
 	if err != nil {

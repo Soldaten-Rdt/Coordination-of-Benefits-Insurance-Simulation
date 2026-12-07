@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -32,9 +33,11 @@ func New(ctx context.Context, service string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = seed.Run(ctx, db, service); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("seed %s: %w", service, err)
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("SKIP_DB_SEED")), "true") {
+		if err = seed.Run(ctx, db, service); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("seed %s: %w", service, err)
+		}
 	}
 	app := &App{service: service, db: db, mux: http.NewServeMux()}
 	app.routes()
@@ -217,6 +220,9 @@ func (a *App) registerPayerRoutes() {
 func uploadDir() string {
 	if dir := strings.TrimSpace(os.Getenv("UPLOAD_DIR")); dir != "" {
 		return dir
+	}
+	if os.Getenv("VERCEL") != "" {
+		return filepath.Join(os.TempDir(), "kapj-uploads")
 	}
 	return "uploads"
 }
