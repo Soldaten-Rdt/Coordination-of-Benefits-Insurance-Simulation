@@ -41,12 +41,21 @@ func New(ctx context.Context, service string) (*App, error) {
 	return app, nil
 }
 
+var defaultCORSOrigins = []string{
+	"http://localhost:3001",
+	"http://localhost:3002",
+	"http://localhost:3003",
+}
+
 func (a *App) Handler() http.Handler {
+	allowedOrigins := parseCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin == "http://localhost:3001" || origin == "http://localhost:3002" || origin == "http://localhost:3003" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Vary", "Origin")
+		if allowOrigin, vary := matchCORSOrigin(origin, allowedOrigins); allowOrigin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
+			if vary {
+				w.Header().Set("Vary", "Origin")
+			}
 		}
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-KAPJ-Service-Key, X-KAPJ-Source-Node")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
@@ -56,6 +65,43 @@ func (a *App) Handler() http.Handler {
 		}
 		a.mux.ServeHTTP(w, r)
 	})
+}
+
+func parseCORSOrigins(raw string) []string {
+	var origins []string
+	for _, part := range strings.Split(raw, ",") {
+		trimmed := strings.TrimRight(strings.TrimSpace(part), "/")
+		if trimmed != "" {
+			origins = append(origins, trimmed)
+		}
+	}
+	if len(origins) == 0 {
+		return defaultCORSOrigins
+	}
+	return origins
+}
+
+func matchCORSOrigin(origin string, allowed []string) (string, bool) {
+	if origin == "" {
+		return "", false
+	}
+	for _, pattern := range allowed {
+		if pattern == "*" {
+			return "*", false
+		}
+		if origin == pattern {
+			return origin, true
+		}
+		if schemePrefix, suffix, ok := strings.Cut(pattern, "*"); ok && strings.HasSuffix(schemePrefix, "://") && strings.HasPrefix(suffix, ".") {
+			if strings.HasPrefix(origin, schemePrefix) && strings.HasSuffix(origin, suffix) {
+				subdomain := origin[len(schemePrefix) : len(origin)-len(suffix)]
+				if len(subdomain) > 0 && !strings.ContainsAny(subdomain, "/:?#@") {
+					return origin, true
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 func (a *App) routes() {
