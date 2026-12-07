@@ -3,6 +3,5 @@
 !.env.example
 /uploads/
 /bin/
-/api
 /api.exe
 .vercel
