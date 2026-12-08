@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/internal/database"
-	"github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/internal/seed"
+	"github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/pkg/database"
+	"github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/pkg/seed"
 	"github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/pkg/middleware"
 	"github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/pkg/response"
 	"github.com/jackc/pgx/v5/pgxpool"

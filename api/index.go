@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/internal/server"
+	"github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/pkg/server"
 	"github.com/Soldaten-Rdt/Coordination-of-Benefits-Insurance-Simulation/pkg/response"
 )
 
