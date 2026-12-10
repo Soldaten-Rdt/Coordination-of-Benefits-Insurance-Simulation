@@ -1,5 +1,10 @@
 # 🏥 KAPJ Flow — Health Insurance Coordination of Benefits (CoB) Simulator
 
+[![Go](https://img.shields.io/badge/Backend-Golang-00ADD8?style=flat&logo=go)](https://go.dev/)
+[![Next.js](https://img.shields.io/badge/Frontend-Next.js%20%7C%20TypeScript-000000?style=flat&logo=nextdotjs)](https://nextjs.org/)
+[![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-4169E1?style=flat&logo=postgresql)](https://www.postgresql.org/)
+[![Docker](https://img.shields.io/badge/Orchestration-Docker%20Compose-2496ED?style=flat&logo=docker)](https://www.docker.com/)
+
 # Prototype / Demo APP : 
 app insurer : (https://kapj-insurer-web.vercel.app)
 
@@ -8,10 +13,6 @@ app bpjs : (https://kapj-bpjs-web.vercel.app)
 app hospital : (https://kapj-hospital-web.vercel.app)
 
 
-[![Go](https://img.shields.io/badge/Backend-Golang-00ADD8?style=flat&logo=go)](https://go.dev/)
-[![Next.js](https://img.shields.io/badge/Frontend-Next.js%20%7C%20TypeScript-000000?style=flat&logo=nextdotjs)](https://nextjs.org/)
-[![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-4169E1?style=flat&logo=postgresql)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/Orchestration-Docker%20Compose-2496ED?style=flat&logo=docker)](https://www.docker.com/)
 
 **KAPJ Flow** adalah platform simulator berbasis web untuk memodelkan alur **Koordinasi Antar Penyelenggara Jaminan (KAPJ)** / ***Coordination of Benefits* (CoB)** antara **Fasilitas Pelayanan Kesehatan (Rumah Sakit)**, **BPJS Kesehatan (Penjamin Primer)**, dan **Asuransi Kesehatan Swasta (Penjamin Sekunder)**.
 
